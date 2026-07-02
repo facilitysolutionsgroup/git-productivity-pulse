@@ -39,8 +39,9 @@ export interface LangTotal {
 export interface AuthorStat {
   login: string;
   avatarUrl: string;
-  repos: number;
+  repos: number; // all-time within `since` (fallback for old datasets)
   weekly: RepoWeek[]; // aggregated across all scanned repos, since-filtered
+  repoWeeks?: Record<string, number[]>; // repo -> active week starts, for range-filtered repo counts
 }
 
 export interface Dataset {

@@ -357,7 +357,10 @@ export async function collect(
 
   // aggregate every author for the leaderboard; pull the measured user's
   // weeks out of the same data for the per-repo dashboard breakdowns
-  const authorAgg = new Map<string, { av: string; repos: number; weeks: Map<number, { c: number; a: number; d: number }> }>();
+  const authorAgg = new Map<
+    string,
+    { av: string; repos: number; weeks: Map<number, { c: number; a: number; d: number }>; repoWeeks: Record<string, number[]> }
+  >();
   const applyRepo = (repo: RepoRef, ra: RepoAuthors) => {
     for (const [login, v] of Object.entries(ra)) {
       const weeks = sinceUnix ? v.w.filter((w) => w.w >= sinceUnix) : v.w;
@@ -369,9 +372,10 @@ export async function collect(
       // forks inherit the upstream's whole contributor history — counting it
       // would flood the leaderboard with people who never touched this org
       if (repo.fork && login.toLowerCase() !== target) continue;
-      const agg = authorAgg.get(login) ?? { av: v.av, repos: 0, weeks: new Map() };
+      const agg = authorAgg.get(login) ?? { av: v.av, repos: 0, weeks: new Map(), repoWeeks: {} as Record<string, number[]> };
       if (!agg.av && v.av) agg.av = v.av;
       agg.repos++;
+      agg.repoWeeks[repo.full_name] = weeks.map((w) => w.w);
       for (const w of weeks) {
         const cur = agg.weeks.get(w.w) ?? { c: 0, a: 0, d: 0 };
         cur.c += w.c;
@@ -452,6 +456,7 @@ export async function collect(
       avatarUrl: v.av,
       repos: v.repos,
       weekly: [...v.weeks.entries()].sort((x, y) => x[0] - y[0]).map(([w, t]) => ({ w, c: t.c, a: t.a, d: t.d })),
+      repoWeeks: v.repoWeeks,
     }))
     .sort((x, y) => y.weekly.reduce((s, w) => s + w.c, 0) - x.weekly.reduce((s, w) => s + w.c, 0));
   if (skipped.length) dataset.meta.skipped = skipped;

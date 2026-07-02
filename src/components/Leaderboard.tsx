@@ -56,7 +56,12 @@ export function Leaderboard({
             const m = new Date(w.w * 1000).toISOString().slice(0, 7);
             months.set(m, (months.get(m) ?? 0) + w.c);
           }
-          return { login: a.login, avatarUrl: a.avatarUrl, repos: a.repos, commits, additions, deletions, months };
+          // repos with activity inside the selected range; older datasets
+          // lack repoWeeks — fall back to the all-time count
+          const repos = a.repoWeeks
+            ? Object.values(a.repoWeeks).filter((ws) => ws.some((w) => w >= startUnix && w <= endUnix)).length
+            : a.repos;
+          return { login: a.login, avatarUrl: a.avatarUrl, repos, commits, additions, deletions, months };
         })
         .filter((r) => r.commits > 0)
         .sort((a, b) => b.commits - a.commits),
