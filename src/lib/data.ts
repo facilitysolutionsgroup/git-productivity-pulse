@@ -1,4 +1,4 @@
-import type { Dataset, RepoTotal, WeekPoint } from './types';
+import type { Dataset, RepoTotal, RepoWeek, WeekPoint } from './types';
 
 export const WEEK = 604800;
 
@@ -74,6 +74,39 @@ export function deriveDataset(raw: Dataset, startUnix: number, endUnix: number):
       .map(([language, v]) => ({ language: language || 'Other', ...v }))
       .sort((a, b) => b.additions - a.additions),
   };
+}
+
+/** sum several weekly series into one continuous WeekPoint timeline */
+export function sumWeekly(series: RepoWeek[][], startUnix: number, endUnix: number): WeekPoint[] {
+  const map = new Map<number, { c: number; a: number; d: number }>();
+  for (const list of series) {
+    for (const w of list) {
+      if (w.w < startUnix || w.w > endUnix) continue;
+      const cur = map.get(w.w) ?? { c: 0, a: 0, d: 0 };
+      cur.c += w.c;
+      cur.a += w.a;
+      cur.d += w.d;
+      map.set(w.w, cur);
+    }
+  }
+  const keys = [...map.keys()].sort((x, y) => x - y);
+  const out: WeekPoint[] = [];
+  if (keys.length) {
+    for (let w = keys[0]; w <= keys[keys.length - 1]; w += WEEK) {
+      const v = map.get(w) ?? { c: 0, a: 0, d: 0 };
+      out.push({
+        week: w,
+        date: new Date(w * 1000).toISOString().slice(0, 10),
+        commits: v.c,
+        additions: v.a,
+        deletions: v.d,
+        net: v.a - v.d,
+        churn: v.a + v.d,
+        avgCommitSize: v.c ? Math.round((v.a + v.d) / v.c) : 0,
+      });
+    }
+  }
+  return out;
 }
 
 export function fmt(n: number): string {

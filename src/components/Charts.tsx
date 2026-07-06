@@ -50,17 +50,27 @@ function MarkerLine({ marker }: { marker: number }) {
 }
 
 /** Weekly commits with a rolling trend line, marker at AI adoption. */
-export function CommitsChart({ ds, marker }: { ds: Dataset; marker: number }) {
+export function CommitsChart({
+  weeks,
+  marker,
+  name = 'Commits',
+  gradientId = 'gCommits',
+}: {
+  weeks: WeekPoint[];
+  marker: number;
+  name?: string;
+  gradientId?: string;
+}) {
   const data = useMemo(() => {
-    const roll = rolling(ds.weeks, 'commits', 8);
-    return ds.weeks.map((w, i) => ({ ...w, trend: Math.round(roll[i] * 10) / 10 }));
-  }, [ds]);
-  const ticks = useMemo(() => yearTicks(ds.weeks), [ds]);
+    const roll = rolling(weeks, 'commits', 8);
+    return weeks.map((w, i) => ({ ...w, trend: Math.round(roll[i] * 10) / 10 }));
+  }, [weeks]);
+  const ticks = useMemo(() => yearTicks(weeks), [weeks]);
   return (
     <ResponsiveContainer width="100%" height={300}>
       <ComposedChart data={data} margin={{ top: 18, right: 8, left: -10, bottom: 0 }}>
         <defs>
-          <linearGradient id="gCommits" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.5} />
             <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.02} />
           </linearGradient>
@@ -69,7 +79,7 @@ export function CommitsChart({ ds, marker }: { ds: Dataset; marker: number }) {
         <XAxis dataKey="week" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(v) => new Date(v * 1000).getUTCFullYear().toString()} tick={AXIS} axisLine={false} tickLine={false} />
         <YAxis tick={AXIS} axisLine={false} tickLine={false} width={42} tickFormatter={fmt} />
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
-        <Area isAnimationActive={false} type="monotone" dataKey="commits" name="Commits" stroke="var(--color-accent)" strokeWidth={1} fill="url(#gCommits)" />
+        <Area isAnimationActive={false} type="monotone" dataKey="commits" name={name} stroke="var(--color-accent)" strokeWidth={1} fill={`url(#${gradientId})`} />
         <Line isAnimationActive={false} type="monotone" dataKey="trend" name="8-wk avg" stroke="var(--color-accent-2)" strokeWidth={2.5} dot={false} />
         <MarkerLine marker={marker} />
       </ComposedChart>

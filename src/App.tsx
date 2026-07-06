@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from './lib/types';
-import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, splitByEra, WEEK } from './lib/data';
+import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, splitByEra, sumWeekly, WEEK } from './lib/data';
 import {
   collect,
   exchangeOAuthCode,
@@ -467,6 +467,13 @@ function Dashboard({
     [aiAuthor, startUnix, endUnix],
   );
 
+  // org-wide rollup: every contributor's weekly output summed
+  const teamWeeks = useMemo(
+    () => (ds.authors?.length ? sumWeekly(ds.authors.map((a) => a.weekly), startUnix, endUnix) : []),
+    [ds, startUnix, endUnix],
+  );
+  const teamEra = useMemo(() => splitByEra(view, marker, teamWeeks), [view, marker, teamWeeks]);
+
   const topLang = view.languages[0];
   const peakWeek = useMemo(
     () => view.weeks.reduce((a, b) => (b.commits > a.commits ? b : a), view.weeks[0] ?? { commits: 0, date: '' }),
@@ -717,7 +724,7 @@ function Dashboard({
       {/* commits over time */}
       <div className="mb-6">
         <Section title="Commits per week" subtitle="Weekly commit volume with an 8-week rolling trend. Dashed line marks AI adoption.">
-          <CommitsChart ds={view} marker={marker} />
+          <CommitsChart weeks={view.weeks} marker={marker} />
         </Section>
       </div>
 
@@ -794,6 +801,26 @@ function Dashboard({
           </Section>
         </div>
       </div>
+
+      {/* team velocity */}
+      {teamWeeks.length > 0 && ds.authors && ds.authors.length > 1 && (
+        <div className="mb-6">
+          <Section
+            title="Team velocity"
+            subtitle={`All ${ds.authors.length} contributors' commits per week across the scanned repos, summed. Dashed line marks AI adoption.`}
+            right={
+              teamEra.pre.weeks > 0 && teamEra.post.weeks > 0 ? (
+                <Pill tone={teamEra.delta.commitsPerWeek >= 1 ? 'up' : 'down'}>
+                  {teamEra.delta.commitsPerWeek >= 1 ? '▲' : '▼'} {multiple(teamEra.delta.commitsPerWeek)} commits/wk
+                  since AI
+                </Pill>
+              ) : undefined
+            }
+          >
+            <CommitsChart weeks={teamWeeks} marker={marker} name="Team commits" gradientId="gTeam" />
+          </Section>
+        </div>
+      )}
 
       {/* leaderboard */}
       {ds.authors && ds.authors.length > 1 && (
