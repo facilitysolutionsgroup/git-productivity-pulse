@@ -14,8 +14,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Dataset, WeekPoint } from '../lib/types';
-import { fmt, rolling } from '../lib/data';
+import type { Dataset, RepoWeek, WeekPoint } from '../lib/types';
+import { fmt, rolling, WEEK } from '../lib/data';
 import { ChartTooltip } from './primitives';
 
 const AXIS = { fontSize: 11, fill: 'rgba(255,255,255,0.4)' };
@@ -163,6 +163,64 @@ export function CumulativeChart({ ds, marker }: { ds: Dataset; marker: number })
 }
 
 const REPO_COLORS = ['#6ee7ff', '#a78bfa', '#34d399', '#fbbf24', '#fb7185', '#60a5fa', '#f472b6', '#4ade80', '#c084fc', '#22d3ee'];
+
+export function SeriesLegend({ items }: { items: { label: string; color: string }[] }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-white/55">
+      {items.map((it) => (
+        <span key={it.label} className="flex items-center gap-1.5">
+          <span className="inline-block h-2 w-2 rounded-full" style={{ background: it.color }} />
+          {it.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export const AI_COLOR = '#a78bfa';
+
+/** Measured user's weekly commits overlaid with an AI author's. */
+export function VsAiChart({
+  user,
+  userWeeks,
+  ai,
+  aiWeeks,
+  marker,
+}: {
+  user: string;
+  userWeeks: WeekPoint[];
+  ai: string;
+  aiWeeks: RepoWeek[];
+  marker: number;
+}) {
+  const data = useMemo(() => {
+    const aiMap = new Map(aiWeeks.map((w) => [w.w, w.c]));
+    const userMap = new Map(userWeeks.map((w) => [w.week, w.commits]));
+    const keys = [...new Set([...aiMap.keys(), ...userMap.keys()])];
+    if (keys.length === 0) return [];
+    const min = Math.min(...keys);
+    const max = Math.max(...keys);
+    const out: { week: number; user: number; ai: number }[] = [];
+    for (let w = min; w <= max; w += WEEK) {
+      out.push({ week: w, user: userMap.get(w) ?? 0, ai: aiMap.get(w) ?? 0 });
+    }
+    return out;
+  }, [userWeeks, aiWeeks]);
+  const ticks = useMemo(() => yearTicks(data.map((d) => ({ week: d.week, date: new Date(d.week * 1000).toISOString().slice(0, 10) }) as WeekPoint)), [data]);
+  return (
+    <ResponsiveContainer width="100%" height={280}>
+      <ComposedChart data={data} margin={{ top: 18, right: 8, left: -10, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="week" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(v) => new Date(v * 1000).getUTCFullYear().toString()} tick={AXIS} axisLine={false} tickLine={false} />
+        <YAxis tick={AXIS} axisLine={false} tickLine={false} width={42} tickFormatter={fmt} />
+        <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
+        <Line isAnimationActive={false} type="monotone" dataKey="user" name={user} stroke="var(--color-accent)" strokeWidth={2} dot={false} />
+        <Line isAnimationActive={false} type="monotone" dataKey="ai" name={ai} stroke={AI_COLOR} strokeWidth={2} dot={false} />
+        <MarkerLine marker={marker} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
 
 /** Top repos by commits. */
 export function RepoBar({ ds }: { ds: Dataset }) {

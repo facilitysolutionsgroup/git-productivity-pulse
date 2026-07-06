@@ -64,12 +64,15 @@ const OAUTH_ENABLED = Boolean(OAUTH_CLIENT_ID && OAUTH_PROXY_URL);
 const redirectUri = () => window.location.origin + window.location.pathname;
 import { multiple, Pill, Section, Stat } from './components/primitives';
 import {
+  AI_COLOR,
   CommitSizeChart,
   CommitsChart,
   CumulativeChart,
   LinesChart,
   RepoBar,
   REPO_COLORS,
+  SeriesLegend,
+  VsAiChart,
 } from './components/Charts';
 import { Heatmap } from './components/Heatmap';
 
@@ -444,6 +447,26 @@ function Dashboard({
     }
   }
 
+  // AI authors present in the scanned data: 'claude' or any *[bot] login
+  const aiCandidates = useMemo(
+    () =>
+      (ds.authors ?? []).filter((a) => {
+        const l = a.login.toLowerCase();
+        if (l === ds.meta.user.toLowerCase()) return false;
+        return l === 'claude' || l.endsWith('[bot]');
+      }),
+    [ds],
+  );
+  const [aiLogin, setAiLogin] = useState<string | null>(null);
+  const aiAuthor =
+    aiCandidates.find((a) => a.login === aiLogin) ??
+    aiCandidates.find((a) => a.login.toLowerCase() === 'claude') ??
+    aiCandidates[0];
+  const aiWeeks = useMemo(
+    () => (aiAuthor ? aiAuthor.weekly.filter((w) => w.w >= startUnix && w.w <= endUnix) : []),
+    [aiAuthor, startUnix, endUnix],
+  );
+
   const topLang = view.languages[0];
   const peakWeek = useMemo(
     () => view.weeks.reduce((a, b) => (b.commits > a.commits ? b : a), view.weeks[0] ?? { commits: 0, date: '' }),
@@ -697,6 +720,41 @@ function Dashboard({
           <CommitsChart ds={view} marker={marker} />
         </Section>
       </div>
+
+      {/* you vs AI author */}
+      {aiAuthor && aiWeeks.length > 0 && (
+        <div className="mb-6">
+          <Section
+            title={`You vs ${aiAuthor.login}`}
+            subtitle="Your weekly commits next to an AI author's, across the same repos."
+            right={
+              <div className="flex items-center gap-3">
+                {aiCandidates.length > 1 && (
+                  <select
+                    value={aiAuthor.login}
+                    onChange={(e) => setAiLogin(e.target.value)}
+                    className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-white outline-none focus:border-accent"
+                  >
+                    {aiCandidates.map((a) => (
+                      <option key={a.login} value={a.login}>
+                        {a.login}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <SeriesLegend
+                  items={[
+                    { label: ds.meta.user, color: 'var(--color-accent)' },
+                    { label: aiAuthor.login, color: AI_COLOR },
+                  ]}
+                />
+              </div>
+            }
+          >
+            <VsAiChart user={ds.meta.user} userWeeks={view.weeks} ai={aiAuthor.login} aiWeeks={aiWeeks} marker={marker} />
+          </Section>
+        </div>
+      )}
 
       <div className="mb-6 grid gap-6 lg:grid-cols-2">
         <Section title="Lines added vs deleted" subtitle="Code written (up) and removed (down) each week.">
