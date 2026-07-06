@@ -88,11 +88,11 @@ export function CommitsChart({
 }
 
 /** Lines added (up) vs deleted (down) — diverging area. */
-export function LinesChart({ ds, marker }: { ds: Dataset; marker: number }) {
-  const data = useMemo(() => ds.weeks.map((w) => ({ ...w, deletionsNeg: -w.deletions })), [ds]);
-  const ticks = useMemo(() => yearTicks(ds.weeks), [ds]);
+export function LinesChart({ weeks, marker, height = 300 }: { weeks: WeekPoint[]; marker: number; height?: number }) {
+  const data = useMemo(() => weeks.map((w) => ({ ...w, deletionsNeg: -w.deletions })), [weeks]);
+  const ticks = useMemo(() => yearTicks(weeks), [weeks]);
   return (
-    <ResponsiveContainer width="100%" height={300}>
+    <ResponsiveContainer width="100%" height={height}>
       <AreaChart data={data} margin={{ top: 18, right: 8, left: -2, bottom: 0 }}>
         <defs>
           <linearGradient id="gAdd" x1="0" y1="0" x2="0" y2="1">
@@ -232,8 +232,16 @@ export function VsAiChart({
   );
 }
 
-/** Top repos by commits. */
-export function RepoBar({ ds }: { ds: Dataset }) {
+/** Top repos by commits. Click a bar to drill into that repo. */
+export function RepoBar({
+  ds,
+  selected,
+  onSelect,
+}: {
+  ds: Dataset;
+  selected?: string | null;
+  onSelect?: (repo: string) => void;
+}) {
   const data = useMemo(
     () => ds.repos.slice(0, 12).map((r) => ({ ...r, name: r.repo.split('/')[1] || r.repo })),
     [ds],
@@ -245,9 +253,20 @@ export function RepoBar({ ds }: { ds: Dataset }) {
         <XAxis type="number" tick={AXIS} axisLine={false} tickLine={false} tickFormatter={fmt} />
         <YAxis type="category" dataKey="name" tick={{ ...AXIS, fontSize: 11 }} axisLine={false} tickLine={false} width={130} />
         <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
-        <Bar isAnimationActive={false} dataKey="commits" name="Commits" radius={[0, 4, 4, 0]}>
-          {data.map((_, i) => (
-            <Cell key={i} fill={REPO_COLORS[i % REPO_COLORS.length]} />
+        <Bar
+          isAnimationActive={false}
+          dataKey="commits"
+          name="Commits"
+          radius={[0, 4, 4, 0]}
+          cursor={onSelect ? 'pointer' : undefined}
+          onClick={(d: any) => onSelect?.(d.repo)}
+        >
+          {data.map((r, i) => (
+            <Cell
+              key={i}
+              fill={REPO_COLORS[i % REPO_COLORS.length]}
+              opacity={selected && selected !== r.repo ? 0.35 : 1}
+            />
           ))}
         </Bar>
       </BarChart>

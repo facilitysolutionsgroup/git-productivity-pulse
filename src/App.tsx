@@ -435,6 +435,14 @@ function Dashboard({
     [aiAuthor, startUnix, endUnix],
   );
 
+  // repo drill-down: weekly detail for a clicked repo, in the selected range
+  const [drillRepo, setDrillRepo] = useState<string | null>(null);
+  const drill = useMemo(() => {
+    const repo = drillRepo ? view.repos.find((r) => r.repo === drillRepo) : undefined;
+    if (!repo?.weekly) return null;
+    return { repo, weeks: sumWeekly([repo.weekly], startUnix, endUnix) };
+  }, [drillRepo, view, startUnix, endUnix]);
+
   // org-wide rollup: every contributor's weekly output summed
   const teamWeeks = useMemo(
     () => (ds.authors?.length ? sumWeekly(ds.authors.map((a) => a.weekly), startUnix, endUnix) : []),
@@ -733,7 +741,7 @@ function Dashboard({
 
       <div className="mb-6 grid gap-6 lg:grid-cols-2">
         <Section title="Lines added vs deleted" subtitle="Code written (up) and removed (down) each week.">
-          <LinesChart ds={dsView} marker={marker} />
+          <LinesChart weeks={dsView.weeks} marker={marker} />
         </Section>
         <Section title="Cumulative net lines" subtitle="Running total of net lines of code committed.">
           <CumulativeChart ds={dsView} marker={marker} />
@@ -759,8 +767,31 @@ function Dashboard({
       {/* repos + languages */}
       <div className="mb-6 grid gap-6 lg:grid-cols-5">
         <div className="lg:col-span-3">
-          <Section title="Top repositories" subtitle="Where the commits landed.">
-            <RepoBar ds={view} />
+          <Section title="Top repositories" subtitle="Where the commits landed. Click a bar to see that repo's weekly detail.">
+            <RepoBar ds={view} selected={drillRepo} onSelect={(r) => setDrillRepo((cur) => (cur === r ? null : r))} />
+            {drill && (
+              <div className="mt-4 rounded-xl border border-line bg-panel-2/60 p-4">
+                <div className="mb-3 flex items-start justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">{drill.repo.repo}</div>
+                    <div className="mt-0.5 text-xs text-white/45">
+                      {fmt(drill.repo.commits)} commits · +{fmt(drill.repo.additions)} / -{fmt(drill.repo.deletions)} lines ·{' '}
+                      {drill.repo.language}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setDrillRepo(null)}
+                    className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-white/50 transition hover:border-neg hover:text-neg"
+                  >
+                    ✕ Close
+                  </button>
+                </div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-white/35">Commits per week</div>
+                <CommitsChart weeks={drill.weeks} marker={marker} gradientId="gDrill" />
+                <div className="mt-2 text-[11px] font-medium uppercase tracking-wider text-white/35">Lines added vs deleted</div>
+                <LinesChart weeks={drill.weeks} marker={marker} height={200} />
+              </div>
+            )}
           </Section>
         </div>
         <div className="lg:col-span-2">
