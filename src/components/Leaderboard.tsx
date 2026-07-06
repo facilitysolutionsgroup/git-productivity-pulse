@@ -8,10 +8,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import Select from 'react-select';
 import type { AuthorStat } from '../lib/types';
 import { fmt } from '../lib/data';
+import { darkSelectStyles } from '../lib/selectStyles';
 import { ChartTooltip } from './primitives';
-import { REPO_COLORS } from './Charts';
+import { REPO_COLORS, SeriesLegend } from './Charts';
+
+interface AuthorOption {
+  value: string;
+  label: string;
+}
+
+const MAX_COMPARE = 6;
+const compareSelectStyles = darkSelectStyles<AuthorOption, true>();
 
 const MEDALS = ['🥇', '🥈', '🥉'];
 const AXIS = { fontSize: 11, fill: 'rgba(255,255,255,0.4)' };
@@ -38,6 +48,7 @@ export function Leaderboard({
   highlight: string;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -68,7 +79,14 @@ export function Leaderboard({
     [authors, startUnix, endUnix],
   );
 
-  const top = rows.slice(0, 6);
+  // color follows the contributor (leaderboard rank in this range), so
+  // changing the comparison selection never repaints the survivors
+  const colorFor = useMemo(
+    () => new Map(rows.map((r, i) => [r.login, REPO_COLORS[i % REPO_COLORS.length]])),
+    [rows],
+  );
+  const pickedRows = picked.length > 0 ? rows.filter((r) => picked.includes(r.login)) : [];
+  const top = pickedRows.length > 0 ? pickedRows : rows.slice(0, 6);
   const chartData = useMemo(() => {
     const monthKeys = [...new Set(top.flatMap((r) => [...r.months.keys()]))].sort();
     return monthKeys.map((m) => {
@@ -85,27 +103,45 @@ export function Leaderboard({
 
   return (
     <div className="flex flex-col gap-6">
-      {top.length > 1 && (
-        <ResponsiveContainer width="100%" height={240}>
-          <LineChart data={chartData} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
-            <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
-            <XAxis dataKey="month" tick={AXIS} axisLine={false} tickLine={false} minTickGap={40} />
-            <YAxis tick={AXIS} axisLine={false} tickLine={false} width={40} tickFormatter={fmt} />
-            <Tooltip content={<ChartTooltip />} />
-            {top.map((r, i) => (
-              <Line
-                key={r.login}
-                isAnimationActive={false}
-                type="monotone"
-                dataKey={r.login}
-                name={r.login}
-                stroke={REPO_COLORS[i % REPO_COLORS.length]}
-                strokeWidth={r.login === highlight ? 3 : 1.75}
-                dot={false}
+      {rows.length > 1 && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-64 flex-1 sm:max-w-md">
+              <Select<AuthorOption, true>
+                isMulti
+                options={rows.map((r) => ({ value: r.login, label: r.login }))}
+                value={pickedRows.map((r) => ({ value: r.login, label: r.login }))}
+                onChange={(opts) => setPicked(opts.map((o) => o.value))}
+                placeholder={`Compare contributors… (top ${Math.min(6, rows.length)} shown)`}
+                isOptionDisabled={() => picked.length >= MAX_COMPARE}
+                styles={compareSelectStyles}
               />
-            ))}
-          </LineChart>
-        </ResponsiveContainer>
+            </div>
+            <SeriesLegend items={top.map((r) => ({ label: r.login, color: colorFor.get(r.login)! }))} />
+          </div>
+          {top.length > 0 && (
+            <ResponsiveContainer width="100%" height={240}>
+              <LineChart data={chartData} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+                <XAxis dataKey="month" tick={AXIS} axisLine={false} tickLine={false} minTickGap={40} />
+                <YAxis tick={AXIS} axisLine={false} tickLine={false} width={40} tickFormatter={fmt} />
+                <Tooltip content={<ChartTooltip />} />
+                {top.map((r) => (
+                  <Line
+                    key={r.login}
+                    isAnimationActive={false}
+                    type="monotone"
+                    dataKey={r.login}
+                    name={r.login}
+                    stroke={colorFor.get(r.login)}
+                    strokeWidth={r.login === highlight ? 3 : 1.75}
+                    dot={false}
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
       )}
 
       <div className="overflow-x-auto">

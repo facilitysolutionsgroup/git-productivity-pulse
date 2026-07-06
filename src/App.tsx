@@ -15,6 +15,7 @@ import {
 import { Leaderboard } from './components/Leaderboard';
 import CreatableSelect from 'react-select/creatable';
 import type { StylesConfig } from 'react-select';
+import { darkSelectStyles } from './lib/selectStyles';
 
 interface UserOption {
   value: string;
@@ -23,40 +24,7 @@ interface UserOption {
   __isNew__?: boolean;
 }
 
-// Tailwind v4 vars hold complete color values — use them directly
-const userSelectStyles: StylesConfig<UserOption, false> = {
-  control: (base, state) => ({
-    ...base,
-    backgroundColor: 'var(--color-ink)',
-    borderColor: state.isFocused ? 'var(--color-accent)' : 'var(--color-line)',
-    borderRadius: 8,
-    minHeight: 38,
-    boxShadow: 'none',
-    ':hover': { borderColor: 'var(--color-accent)' },
-  }),
-  menu: (base) => ({
-    ...base,
-    backgroundColor: 'var(--color-panel-2)',
-    border: '1px solid var(--color-line)',
-    borderRadius: 8,
-    overflow: 'hidden',
-    zIndex: 30,
-  }),
-  option: (base, state) => ({
-    ...base,
-    backgroundColor: state.isFocused ? 'rgba(255,255,255,0.06)' : 'transparent',
-    color: 'rgba(255,255,255,0.85)',
-    cursor: 'pointer',
-    ':active': { backgroundColor: 'rgba(255,255,255,0.1)' },
-  }),
-  singleValue: (base) => ({ ...base, color: '#fff' }),
-  input: (base) => ({ ...base, color: '#fff' }),
-  placeholder: (base) => ({ ...base, color: 'rgba(255,255,255,0.25)' }),
-  indicatorSeparator: () => ({ display: 'none' }),
-  dropdownIndicator: (base) => ({ ...base, color: 'rgba(255,255,255,0.4)', ':hover': { color: '#fff' } }),
-  clearIndicator: (base) => ({ ...base, color: 'rgba(255,255,255,0.4)', ':hover': { color: 'var(--color-neg)' } }),
-  noOptionsMessage: (base) => ({ ...base, color: 'rgba(255,255,255,0.4)' }),
-};
+const userSelectStyles: StylesConfig<UserOption, false> = darkSelectStyles<UserOption, false>();
 
 const OAUTH_CLIENT_ID = import.meta.env.VITE_GITHUB_CLIENT_ID as string | undefined;
 const OAUTH_PROXY_URL = import.meta.env.VITE_OAUTH_PROXY_URL as string | undefined;
