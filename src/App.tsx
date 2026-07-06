@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from './lib/types';
-import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, splitByEra, streakStats, sumWeekly, WEEK } from './lib/data';
+import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, percentile, splitByEra, streakStats, sumWeekly, WEEK } from './lib/data';
 import {
   collect,
   exchangeOAuthCode,
@@ -40,6 +40,8 @@ import {
   languageMixSeries,
   langMixColor,
   LinesChart,
+  PrChart,
+  PR_COLORS,
   RepoBar,
   REPO_COLORS,
   SeriesLegend,
@@ -85,6 +87,12 @@ type CompareMode = 'off' | 'prev' | 'yoy';
 function urlDateParam(name: string): string | null {
   const v = new URLSearchParams(window.location.search).get(name);
   return v && ISO_DATE.test(v) ? v : null;
+}
+
+function fmtDur(hours: number): string {
+  if (hours >= 48) return `${(hours / 24).toFixed(1)}d`;
+  if (hours >= 1) return `${hours.toFixed(1)}h`;
+  return `${Math.round(hours * 60)}m`;
 }
 
 function ratioOf(post: number, pre: number): number {
@@ -453,6 +461,25 @@ function Dashboard({
   );
   const teamEra = useMemo(() => splitByEra(view, marker, teamWeeks), [view, marker, teamWeeks]);
 
+  // PR velocity (search-API data; absent in datasets collected before it existed)
+  const prView = useMemo(() => {
+    if (!ds.prs?.weekly.length) return null;
+    const weekly = ds.prs.weekly.filter((w) => w.w >= startUnix && w.w <= endUnix);
+    if (weekly.length === 0) return null;
+    const merges = ds.prs.merges.filter((m) => m.mergedWeek >= startUnix && m.mergedWeek <= endUnix);
+    const tot = (f: 'opened' | 'merged' | 'reviewed') => weekly.reduce((s, w) => s + w[f], 0);
+    const pre = merges.filter((m) => m.mergedWeek < marker).map((m) => m.hours);
+    const post = merges.filter((m) => m.mergedWeek >= marker).map((m) => m.hours);
+    return {
+      weekly,
+      opened: tot('opened'),
+      merged: tot('merged'),
+      reviewed: tot('reviewed'),
+      medPre: pre.length ? percentile(pre, 0.5) : null,
+      medPost: post.length ? percentile(post, 0.5) : null,
+    };
+  }, [ds, startUnix, endUnix, marker]);
+
   const topLang = view.languages[0];
   const streaks = useMemo(() => streakStats(view.weeks), [view]);
   const langMix = useMemo(() => languageMixSeries(view.repos, startUnix, endUnix, trim), [view, startUnix, endUnix, trim]);
@@ -757,6 +784,59 @@ function Dashboard({
           <CommitSizeChart ds={dsView} marker={marker} />
         </Section>
       </div>
+
+      {/* PR velocity */}
+      {prView && (
+        <div className="mb-6">
+          <Section
+            title="PR velocity"
+            subtitle="Pull requests opened, merged and reviewed per week. Reviews are bucketed by the PR's creation week."
+            right={
+              <SeriesLegend
+                items={[
+                  { label: 'Opened', color: PR_COLORS.opened },
+                  { label: 'Merged', color: PR_COLORS.merged },
+                  { label: 'Reviewed', color: PR_COLORS.reviewed },
+                ]}
+              />
+            }
+          >
+            <PrChart weekly={prView.weekly} marker={marker} />
+            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="rounded-xl border border-line bg-panel-2/60 p-3">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">PRs opened</div>
+                <div className="tnum mt-1 text-xl font-bold text-white">{fmtFull(prView.opened)}</div>
+              </div>
+              <div className="rounded-xl border border-line bg-panel-2/60 p-3">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">PRs merged</div>
+                <div className="tnum mt-1 text-xl font-bold text-white">{fmtFull(prView.merged)}</div>
+                <div className="mt-1 text-[11px] text-white/35">
+                  {prView.opened ? Math.round((prView.merged / prView.opened) * 100) : 0}% of opened
+                </div>
+              </div>
+              <div className="rounded-xl border border-line bg-panel-2/60 p-3">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">Reviews given</div>
+                <div className="tnum mt-1 text-xl font-bold text-white">{fmtFull(prView.reviewed)}</div>
+              </div>
+              <div className="rounded-xl border border-line bg-panel-2/60 p-3">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">Median time to merge</div>
+                <div className="tnum mt-1 text-xl font-bold text-white">
+                  {prView.medPost !== null ? fmtDur(prView.medPost) : prView.medPre !== null ? fmtDur(prView.medPre) : '—'}
+                  {prView.medPost !== null && <span className="ml-1 text-xs font-normal text-white/40">AI era</span>}
+                </div>
+                {prView.medPre !== null && prView.medPost !== null && (
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <Pill tone={prView.medPost <= prView.medPre ? 'up' : 'down'}>
+                      {prView.medPost <= prView.medPre ? '▼ faster' : '▲ slower'}
+                    </Pill>
+                    <span className="tnum text-[11px] text-white/35">from {fmtDur(prView.medPre)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </Section>
+        </div>
+      )}
 
       {/* heatmap */}
       <div className="mb-6">
@@ -1435,16 +1515,18 @@ function ProgressView({ progress, onCancel }: { progress: CollectProgress | null
   const done = !!p && p.scanned >= p.total && p.total > 0;
   const rawPct = p && p.total > 0 ? (p.scanned / p.total) * 100 : 0;
   // floor so it never reads 100% until genuinely finished
-  const pct = done || p?.phase === 'aggregating' || p?.phase === 'done' ? 100 : Math.floor(rawPct);
+  const pct = done || p?.phase === 'prs' || p?.phase === 'aggregating' || p?.phase === 'done' ? 100 : Math.floor(rawPct);
   const indeterminate = !p || p.phase === 'enumerating';
   const label =
     p?.phase === 'enumerating'
       ? 'Listing repositories…'
-      : p?.phase === 'aggregating'
-        ? 'Crunching the numbers…'
-        : p?.phase === 'done'
-          ? 'Done!'
-          : 'Scanning repositories';
+      : p?.phase === 'prs'
+        ? 'Collecting pull requests…'
+        : p?.phase === 'aggregating'
+          ? 'Crunching the numbers…'
+          : p?.phase === 'done'
+            ? 'Done!'
+            : 'Scanning repositories';
 
   return (
     <div className="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-5">

@@ -1,5 +1,5 @@
-import type { AuthorStat, Dataset, RepoTotal, RepoWeek, WeekPoint } from './types';
-import { WEEK } from './data';
+import type { AuthorStat, Dataset, PrMerge, PrStats, PrWeek, RepoTotal, RepoWeek, WeekPoint } from './types';
+import { floorWeek, WEEK } from './data';
 import { freshEntry, loadStatsCache, saveStatsCache, type RepoAuthors } from './cache';
 
 const API = 'https://api.github.com';
@@ -15,7 +15,7 @@ export interface CollectConfig {
 }
 
 export interface CollectProgress {
-  phase: 'enumerating' | 'scanning' | 'aggregating' | 'done';
+  phase: 'enumerating' | 'scanning' | 'prs' | 'aggregating' | 'done';
   scanned: number;
   total: number;
   found: number; // repos discovered so far (meaningful during enumeration)
@@ -200,6 +200,123 @@ export async function exchangeOAuthCode(proxyUrl: string, code: string, redirect
     throw new GitHubError(data.error || `OAuth exchange failed (${res.status}).`);
   }
   return data.access_token as string;
+}
+
+/**
+ * Fetch every result of a /search/issues query (100/page). The search API
+ * caps any query at 1000 results, so when total_count exceeds that the date
+ * window is split in half and each half fetched recursively.
+ */
+async function searchAll(
+  baseQ: string,
+  startISO: string,
+  endISO: string,
+  token: string,
+  signal?: AbortSignal,
+  onCount?: (added: number) => void,
+): Promise<any[]> {
+  const q = `${baseQ} created:${startISO}..${endISO}`;
+  const url = `/search/issues?q=${encodeURIComponent(q)}&per_page=100`;
+  const res = await ghFetch(url, token, signal);
+  if (!res.ok) throw new GitHubError(`GitHub ${res.status} while searching pull requests`, res.status);
+  const first = await res.json();
+  const total = first.total_count ?? 0;
+
+  if (total > 1000) {
+    const start = Date.parse(startISO + 'T00:00:00Z');
+    const end = Date.parse(endISO + 'T00:00:00Z');
+    if (end - start < 2 * 86400_000) return first.items ?? []; // can't split further
+    const mid = new Date(start + (end - start) / 2).toISOString().slice(0, 10);
+    const midNext = new Date(Date.parse(mid + 'T00:00:00Z') + 86400_000).toISOString().slice(0, 10);
+    const left = await searchAll(baseQ, startISO, mid, token, signal, onCount);
+    const right = await searchAll(baseQ, midNext, endISO, token, signal, onCount);
+    return [...left, ...right];
+  }
+
+  const out: any[] = [...(first.items ?? [])];
+  onCount?.(out.length);
+  let link = res.headers.get('link') || '';
+  let next = link.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? '';
+  while (next) {
+    const r = await ghFetch(next, token, signal);
+    if (!r.ok) break;
+    const page = await r.json();
+    const items = page.items ?? [];
+    out.push(...items);
+    onCount?.(items.length);
+    link = r.headers.get('link') || '';
+    next = link.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? '';
+  }
+  return out;
+}
+
+/**
+ * PR velocity via the search API: PRs the measured user opened (with merge
+ * timestamps for time-to-merge) and PRs they reviewed, per week. A handful
+ * of queries per scanned org/user — cheap next to the repo scan. Reviewed
+ * PRs are bucketed by their creation week (review timestamps aren't exposed
+ * by the search API).
+ */
+async function collectPrs(
+  cfg: CollectConfig,
+  emit: (label: string, found: number) => void,
+  signal?: AbortSignal,
+): Promise<PrStats | undefined> {
+  const scopes = [...cfg.orgs.map((o) => `org:${o}`), ...cfg.users.map((u) => `user:${u}`)];
+  if (scopes.length === 0) return undefined;
+  const startISO = cfg.since || '2008-01-01';
+  const endISO = new Date().toISOString().slice(0, 10);
+  const user = cfg.user;
+
+  let found = 0;
+  const onCount = (added: number) => {
+    found += added;
+    emit(`${found} pull requests found…`, found);
+  };
+
+  const authored: any[] = [];
+  const reviewed: any[] = [];
+  for (const scope of scopes) {
+    emit(`searching PRs in ${scope}…`, found);
+    authored.push(...(await searchAll(`type:pr author:${user} ${scope}`, startISO, endISO, cfg.token, signal, onCount)));
+    reviewed.push(...(await searchAll(`type:pr reviewed-by:${user} -author:${user} ${scope}`, startISO, endISO, cfg.token, signal, onCount)));
+  }
+
+  const weekMap = new Map<number, PrWeek>();
+  const bump = (w: number, field: 'opened' | 'merged' | 'reviewed') => {
+    const cur = weekMap.get(w) ?? { w, opened: 0, merged: 0, reviewed: 0 };
+    cur[field]++;
+    weekMap.set(w, cur);
+  };
+  const weekOf = (iso: string) => floorWeek(Math.floor(Date.parse(iso) / 1000));
+
+  const merges: PrMerge[] = [];
+  let totalMerged = 0;
+  for (const pr of authored) {
+    if (!pr?.created_at) continue;
+    bump(weekOf(pr.created_at), 'opened');
+    const mergedAt = pr.pull_request?.merged_at;
+    if (mergedAt) {
+      totalMerged++;
+      bump(weekOf(mergedAt), 'merged');
+      merges.push({
+        mergedWeek: weekOf(mergedAt),
+        hours: Math.max(0, (Date.parse(mergedAt) - Date.parse(pr.created_at)) / 3_600_000),
+      });
+    }
+  }
+  for (const pr of reviewed) {
+    if (!pr?.created_at) continue;
+    bump(weekOf(pr.created_at), 'reviewed');
+  }
+
+  return {
+    weekly: [...weekMap.values()].sort((a, b) => a.w - b.w),
+    merges: merges.sort((a, b) => a.mergedWeek - b.mergedWeek),
+    totalOpened: authored.length,
+    totalMerged,
+    totalReviewed: reviewed.length,
+  };
 }
 
 function buildDataset(
@@ -447,6 +564,21 @@ export async function collect(
 
   saveStatsCache(cache);
 
+  // PR velocity via the search API — a few queries, so a failure (rate
+  // limit, permissions) never sinks the whole run
+  let prs: PrStats | undefined;
+  try {
+    prs = await collectPrs(
+      cfg,
+      (label) =>
+        onProgress({ phase: 'prs', scanned, total, found: total, contributed: contributed.length, commits, currentRepo: label, elapsedMs: Date.now() - t0, ...rateFields() }),
+      signal,
+    );
+  } catch (e: any) {
+    if (e?.name === 'AbortError') throw e;
+    prs = undefined;
+  }
+
   onProgress({ phase: 'aggregating', scanned, total, found: total, contributed: contributed.length, commits, elapsedMs: Date.now() - t0, ...rateFields() });
   await sleep(0, signal); // let the "Crunching…" frame paint before the synchronous build
   const dataset = buildDataset(cfg, total, contributed, t0);
@@ -459,6 +591,7 @@ export async function collect(
       repoWeeks: v.repoWeeks,
     }))
     .sort((x, y) => y.weekly.reduce((s, w) => s + w.c, 0) - x.weekly.reduce((s, w) => s + w.c, 0));
+  if (prs) dataset.prs = prs;
   if (skipped.length) dataset.meta.skipped = skipped;
   onProgress({ phase: 'done', scanned, total, found: total, contributed: contributed.length, commits: dataset.totals.commits, elapsedMs: Date.now() - t0, ...rateFields() });
   return dataset;

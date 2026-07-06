@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Dataset, RepoWeek, WeekPoint } from '../lib/types';
+import type { Dataset, PrWeek, RepoWeek, WeekPoint } from '../lib/types';
 import { fmt, percentile, rolling, WEEK } from '../lib/data';
 import { ChartTooltip } from './primitives';
 
@@ -226,6 +226,39 @@ export function VsAiChart({
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
         <Line isAnimationActive={false} type="monotone" dataKey="user" name={user} stroke="var(--color-accent)" strokeWidth={2} dot={false} />
         <Line isAnimationActive={false} type="monotone" dataKey="ai" name={ai} stroke={AI_COLOR} strokeWidth={2} dot={false} />
+        <MarkerLine marker={marker} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+export const PR_COLORS = { opened: 'var(--color-accent)', merged: 'var(--color-pos)', reviewed: '#fbbf24' };
+
+/** PRs opened / merged / reviewed per week */
+export function PrChart({ weekly, marker }: { weekly: PrWeek[]; marker: number }) {
+  const data = useMemo(() => {
+    if (weekly.length === 0) return [];
+    const map = new Map(weekly.map((w) => [w.w, w]));
+    const out: PrWeek[] = [];
+    for (let w = weekly[0].w; w <= weekly[weekly.length - 1].w; w += WEEK) {
+      out.push(map.get(w) ?? { w, opened: 0, merged: 0, reviewed: 0 });
+    }
+    return out;
+  }, [weekly]);
+  const ticks = useMemo(
+    () => yearTicks(data.map((d) => ({ week: d.w, date: new Date(d.w * 1000).toISOString().slice(0, 10) }) as WeekPoint)),
+    [data],
+  );
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ComposedChart data={data} margin={{ top: 18, right: 8, left: -10, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="w" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(v) => new Date(v * 1000).getUTCFullYear().toString()} tick={AXIS} axisLine={false} tickLine={false} />
+        <YAxis tick={AXIS} axisLine={false} tickLine={false} width={42} tickFormatter={fmt} allowDecimals={false} />
+        <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
+        <Line isAnimationActive={false} type="monotone" dataKey="opened" name="Opened" stroke={PR_COLORS.opened} strokeWidth={2} dot={false} />
+        <Line isAnimationActive={false} type="monotone" dataKey="merged" name="Merged" stroke={PR_COLORS.merged} strokeWidth={2} dot={false} />
+        <Line isAnimationActive={false} type="monotone" dataKey="reviewed" name="Reviewed" stroke={PR_COLORS.reviewed} strokeWidth={2} dot={false} />
         <MarkerLine marker={marker} />
       </ComposedChart>
     </ResponsiveContainer>

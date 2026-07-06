@@ -44,6 +44,26 @@ export interface AuthorStat {
   repoWeeks?: Record<string, number[]>; // repo -> active week starts, for range-filtered repo counts
 }
 
+export interface PrWeek {
+  w: number; // unix seconds (week start)
+  opened: number;
+  merged: number;
+  reviewed: number;
+}
+
+export interface PrMerge {
+  mergedWeek: number; // unix seconds (week start of the merge)
+  hours: number; // created → merged
+}
+
+export interface PrStats {
+  weekly: PrWeek[]; // sparse, sorted by week
+  merges: PrMerge[]; // one entry per merged PR, for time-to-merge medians
+  totalOpened: number;
+  totalMerged: number;
+  totalReviewed: number;
+}
+
 export interface Dataset {
   meta: {
     user: string;
@@ -69,4 +89,5 @@ export interface Dataset {
   repos: RepoTotal[];
   languages: LangTotal[];
   authors?: AuthorStat[]; // every contributor across the scanned repos
+  prs?: PrStats; // pull-request velocity for the measured user (absent in older datasets)
 }
