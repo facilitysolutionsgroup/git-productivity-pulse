@@ -15,7 +15,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { Dataset, RepoWeek, WeekPoint } from '../lib/types';
-import { fmt, rolling, WEEK } from '../lib/data';
+import { fmt, percentile, rolling, WEEK } from '../lib/data';
 import { ChartTooltip } from './primitives';
 
 const AXIS = { fontSize: 11, fill: 'rgba(255,255,255,0.4)' };
@@ -230,6 +230,102 @@ export function VsAiChart({
       </ComposedChart>
     </ResponsiveContainer>
   );
+}
+
+const OTHER_COLOR = 'rgba(255,255,255,0.25)';
+const LANG_MIX_TOP = 5;
+
+/**
+ * weekly LOC (lines added) stacked by language, top languages + Other.
+ * With trim, weeks whose total exceeds the 98th percentile are scaled
+ * down proportionally (same winsorizing as the other LOC charts) so a
+ * single committed-lockfile week doesn't flatten the whole mix.
+ */
+export function languageMixSeries(repos: Dataset['repos'], startUnix: number, endUnix: number, trim = false) {
+  const perLang = new Map<string, { total: number; weeks: Map<number, number> }>();
+  for (const r of repos) {
+    if (!r.weekly?.length) continue;
+    const lang = r.language || 'Other';
+    const entry = perLang.get(lang) ?? { total: 0, weeks: new Map() };
+    for (const w of r.weekly) {
+      if (w.w < startUnix || w.w > endUnix || w.a <= 0) continue;
+      entry.total += w.a;
+      entry.weeks.set(w.w, (entry.weeks.get(w.w) ?? 0) + w.a);
+    }
+    if (entry.total > 0) perLang.set(lang, entry);
+  }
+  const ranked = [...perLang.entries()].sort((a, b) => b[1].total - a[1].total);
+  const top = ranked.slice(0, LANG_MIX_TOP).filter(([lang]) => lang !== 'Other');
+  const rest = ranked.filter(([lang]) => !top.some(([t]) => t === lang));
+  const langs = top.map(([lang]) => lang);
+  if (rest.length) langs.push('Other');
+
+  const weekSet = new Set<number>();
+  for (const [, v] of ranked) for (const w of v.weeks.keys()) weekSet.add(w);
+  const keys = [...weekSet].sort((x, y) => x - y);
+  const data: Record<string, number>[] = [];
+  if (keys.length) {
+    for (let w = keys[0]; w <= keys[keys.length - 1]; w += WEEK) {
+      const row: Record<string, number> = { week: w };
+      for (const [lang] of top) row[lang] = perLang.get(lang)!.weeks.get(w) ?? 0;
+      if (rest.length) row.Other = rest.reduce((s, [, v]) => s + (v.weeks.get(w) ?? 0), 0);
+      data.push(row);
+    }
+  }
+  if (trim && data.length) {
+    const totals = data.map((row) => langs.reduce((s, l) => s + (row[l] ?? 0), 0));
+    const threshold = percentile(totals, 0.98);
+    data.forEach((row, i) => {
+      if (totals[i] <= threshold || totals[i] === 0) return;
+      const factor = threshold / totals[i];
+      for (const l of langs) row[l] = Math.round((row[l] ?? 0) * factor);
+    });
+  }
+  return { langs, data };
+}
+
+export function LanguageMixChart({
+  langs,
+  data,
+  marker,
+}: {
+  langs: string[];
+  data: Record<string, number>[];
+  marker: number;
+}) {
+  const ticks = useMemo(
+    () => yearTicks(data.map((d) => ({ week: d.week, date: new Date(d.week * 1000).toISOString().slice(0, 10) }) as WeekPoint)),
+    [data],
+  );
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <AreaChart data={data} margin={{ top: 18, right: 8, left: -2, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="week" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(v) => new Date(v * 1000).getUTCFullYear().toString()} tick={AXIS} axisLine={false} tickLine={false} />
+        <YAxis tick={AXIS} axisLine={false} tickLine={false} width={48} tickFormatter={fmt} />
+        <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
+        {langs.map((lang, i) => (
+          <Area
+            key={lang}
+            isAnimationActive={false}
+            type="monotone"
+            stackId="mix"
+            dataKey={lang}
+            name={lang}
+            stroke={lang === 'Other' ? OTHER_COLOR : REPO_COLORS[i % REPO_COLORS.length]}
+            strokeWidth={1}
+            fill={lang === 'Other' ? OTHER_COLOR : REPO_COLORS[i % REPO_COLORS.length]}
+            fillOpacity={0.45}
+          />
+        ))}
+        <MarkerLine marker={marker} />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function langMixColor(lang: string, index: number): string {
+  return lang === 'Other' ? OTHER_COLOR : REPO_COLORS[index % REPO_COLORS.length];
 }
 
 /** Top repos by commits. Click a bar to drill into that repo. */

@@ -36,6 +36,9 @@ import {
   CommitSizeChart,
   CommitsChart,
   CumulativeChart,
+  LanguageMixChart,
+  languageMixSeries,
+  langMixColor,
   LinesChart,
   RepoBar,
   REPO_COLORS,
@@ -452,6 +455,7 @@ function Dashboard({
 
   const topLang = view.languages[0];
   const streaks = useMemo(() => streakStats(view.weeks), [view]);
+  const langMix = useMemo(() => languageMixSeries(view.repos, startUnix, endUnix, trim), [view, startUnix, endUnix, trim]);
 
   return (
     <div ref={rootRef} className="mx-auto max-w-[1200px] px-4 pb-20 pt-8 sm:px-6">
@@ -797,6 +801,19 @@ function Dashboard({
           </Section>
         </div>
       </div>
+
+      {/* language mix over time */}
+      {langMix.data.length > 0 && langMix.langs.length > 1 && (
+        <div className="mb-6">
+          <Section
+            title="Language mix over time"
+            subtitle="Weekly lines added, stacked by each repo's primary language."
+            right={<SeriesLegend items={langMix.langs.map((l, i) => ({ label: l, color: langMixColor(l, i) }))} />}
+          >
+            <LanguageMixChart langs={langMix.langs} data={langMix.data} marker={marker} />
+          </Section>
+        </div>
+      )}
 
       {/* team velocity */}
       {teamWeeks.length > 0 && ds.authors && ds.authors.length > 1 && (
