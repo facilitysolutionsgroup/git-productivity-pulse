@@ -228,6 +228,47 @@ export function byMonth(weeks: WeekPoint[]) {
   return [...m.values()];
 }
 
+export interface StreakStats {
+  longest: { weeks: number; start: string; end: string } | null;
+  current: { weeks: number; start: string; end: string } | null;
+  bestWeek: WeekPoint | null;
+  bestMonth: { month: string; commits: number } | null;
+}
+
+/** streaks & records over a continuous (zero-filled) weekly timeline */
+export function streakStats(weeks: WeekPoint[]): StreakStats {
+  let bestWeek: WeekPoint | null = null;
+  let longest: StreakStats['longest'] = null;
+  let runLen = 0;
+  let runStart = '';
+  for (const w of weeks) {
+    if (w.commits > 0) {
+      if (runLen === 0) runStart = w.date;
+      runLen++;
+      if (!longest || runLen > longest.weeks) longest = { weeks: runLen, start: runStart, end: w.date };
+      if (!bestWeek || w.commits > bestWeek.commits) bestWeek = w;
+    } else {
+      runLen = 0;
+    }
+  }
+  let curLen = 0;
+  let curStart = '';
+  for (let i = weeks.length - 1; i >= 0 && weeks[i].commits > 0; i--) {
+    curLen++;
+    curStart = weeks[i].date;
+  }
+  const bestMonth = byMonth(weeks).reduce<StreakStats['bestMonth']>(
+    (a, m) => (m.commits > 0 && (!a || m.commits > a.commits) ? { month: m.month, commits: m.commits } : a),
+    null,
+  );
+  return {
+    longest,
+    current: curLen ? { weeks: curLen, start: curStart, end: weeks[weeks.length - 1].date } : null,
+    bestWeek,
+    bestMonth,
+  };
+}
+
 /** build a year × week-of-year matrix of commits for a heatmap */
 export function heatmap(weeks: WeekPoint[]) {
   const years = new Map<number, { year: number; cells: { week: number; commits: number; date: string }[] }>();

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from './lib/types';
-import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, splitByEra, sumWeekly, WEEK } from './lib/data';
+import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, splitByEra, streakStats, sumWeekly, WEEK } from './lib/data';
 import {
   collect,
   exchangeOAuthCode,
@@ -451,10 +451,7 @@ function Dashboard({
   const teamEra = useMemo(() => splitByEra(view, marker, teamWeeks), [view, marker, teamWeeks]);
 
   const topLang = view.languages[0];
-  const peakWeek = useMemo(
-    () => view.weeks.reduce((a, b) => (b.commits > a.commits ? b : a), view.weeks[0] ?? { commits: 0, date: '' }),
-    [view],
-  );
+  const streaks = useMemo(() => streakStats(view.weeks), [view]);
 
   return (
     <div ref={rootRef} className="mx-auto max-w-[1200px] px-4 pb-20 pt-8 sm:px-6">
@@ -833,9 +830,36 @@ function Dashboard({
         </div>
       )}
 
+      {/* streaks & records */}
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat
+          label="Longest streak"
+          value={`${streaks.longest?.weeks ?? 0} wk${(streaks.longest?.weeks ?? 0) === 1 ? '' : 's'}`}
+          sub={streaks.longest ? `${streaks.longest.start} → ${streaks.longest.end}` : 'no active weeks in range'}
+          accent="accent"
+        />
+        <Stat
+          label={isFiltered ? 'Streak at range end' : 'Current streak'}
+          value={`${streaks.current?.weeks ?? 0} wk${(streaks.current?.weeks ?? 0) === 1 ? '' : 's'}`}
+          sub={streaks.current ? `since ${streaks.current.start}` : 'inactive'}
+          accent="pos"
+        />
+        <Stat
+          label="Best week"
+          value={`${streaks.bestWeek?.commits ?? 0}`}
+          sub={streaks.bestWeek ? `commits · week of ${streaks.bestWeek.date}` : ''}
+          accent="amber"
+        />
+        <Stat
+          label="Best month"
+          value={`${streaks.bestMonth?.commits ?? 0}`}
+          sub={streaks.bestMonth ? `commits · ${streaks.bestMonth.month}` : ''}
+          accent="accent-2"
+        />
+      </div>
+
       {/* fun facts */}
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Stat label="Busiest week" value={`${peakWeek?.commits ?? 0}`} sub={`commits · week of ${peakWeek?.date}`} accent="amber" />
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Stat label="Top language" value={topLang?.language ?? '—'} sub={topLang ? `+${fmt(topLang.additions)} lines` : ''} accent="accent" />
         <Stat label="Repos touched" value={`${view.meta.reposContributed}`} sub={isFiltered ? 'in range' : `of ${ds.meta.reposScanned} scanned`} accent="accent-2" />
       </div>
