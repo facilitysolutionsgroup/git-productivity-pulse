@@ -132,18 +132,6 @@ export function rolling(weeks: WeekPoint[], field: keyof WeekPoint, window: numb
   return out;
 }
 
-export interface EraSplit {
-  preWeeks: WeekPoint[];
-  postWeeks: WeekPoint[];
-  pre: EraStats;
-  post: EraStats;
-  delta: {
-    commitsPerWeek: number; // ratio (post/pre)
-    churnPerWeek: number;
-    netPerWeek: number;
-    activeRate: number; // pct point change in active-week rate
-  };
-}
 export interface EraStats {
   label: string;
   weeks: number;
@@ -188,28 +176,28 @@ function sum(weeks: WeekPoint[], f: keyof WeekPoint): number {
   return weeks.reduce((a, w) => a + (w[f] as number), 0);
 }
 
-/** split the timeline at the AI-adoption marker date (unix seconds) */
-export function splitByEra(ds: Dataset, markerUnix: number, weeksOverride?: WeekPoint[]): EraSplit {
-  const allWeeks = weeksOverride ?? ds.weeks;
-  const pre = allWeeks.filter((w) => w.week < markerUnix);
-  const post = allWeeks.filter((w) => w.week >= markerUnix);
-  const preStats = eraStats('Pre-AI', pre);
-  const postStats = eraStats('AI era', post);
-  return {
-    preWeeks: pre,
-    postWeeks: post,
-    pre: preStats,
-    post: postStats,
-    delta: {
-      commitsPerWeek: ratio(postStats.commitsPerWeek, preStats.commitsPerWeek),
-      churnPerWeek: ratio(postStats.churnPerWeek, preStats.churnPerWeek),
-      netPerWeek: ratio(postStats.netPerWeek, preStats.netPerWeek),
-      activeRate: postStats.activeRate - preStats.activeRate,
-    },
-  };
+export interface MarkerPoint {
+  unix: number; // week-of-adoption, unix seconds
+  label: string;
 }
 
-function ratio(a: number, b: number): number {
+/**
+ * Split the timeline at every marker: N markers produce N+1 eras. The first
+ * era is everything before the earliest marker; each marker starts the era
+ * bearing its label. Eras outside the timeline simply have zero weeks.
+ */
+export function splitByMarkers(weeks: WeekPoint[], markers: MarkerPoint[]): EraStats[] {
+  const sorted = [...markers].sort((a, b) => a.unix - b.unix);
+  const bounds = [-Infinity, ...sorted.map((m) => m.unix), Infinity];
+  const eras: EraStats[] = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const label = i === 0 ? (sorted.length ? `Before ${sorted[0].label}` : 'All time') : sorted[i - 1].label;
+    eras.push(eraStats(label, weeks.filter((w) => w.week >= bounds[i] && w.week < bounds[i + 1])));
+  }
+  return eras;
+}
+
+export function ratio(a: number, b: number): number {
   if (!b) return a ? Infinity : 0;
   return a / b;
 }

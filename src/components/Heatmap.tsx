@@ -13,7 +13,7 @@ function color(c: number, max: number): string {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-export function Heatmap({ weeks, markerYear, markerWeek }: { weeks: WeekPoint[]; markerYear: number; markerWeek: number }) {
+export function Heatmap({ weeks, markers }: { weeks: WeekPoint[]; markers: { year: number; week: number }[] }) {
   const rows = useMemo(() => heatmap(weeks), [weeks]);
   const max = useMemo(() => Math.max(1, ...weeks.map((w) => w.commits)), [weeks]);
 
@@ -38,7 +38,7 @@ export function Heatmap({ weeks, markerYear, markerWeek }: { weeks: WeekPoint[];
               <div className="grid flex-1 gap-[3px]" style={{ gridTemplateColumns: 'repeat(53, minmax(0, 1fr))' }}>
                 {Array.from({ length: 53 }).map((_, wk) => {
                   const cell = cellsByWeek.get(wk);
-                  const isMarker = row.year === markerYear && wk === markerWeek;
+                  const isMarker = markers.some((m) => row.year === m.year && wk === m.week);
                   return (
                     <div
                       key={wk}

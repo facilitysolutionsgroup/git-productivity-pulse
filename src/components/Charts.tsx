@@ -15,7 +15,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { Dataset, PrWeek, RepoWeek, WeekPoint } from '../lib/types';
-import { fmt, percentile, rolling, WEEK } from '../lib/data';
+import { fmt, percentile, rolling, WEEK, type MarkerPoint } from '../lib/data';
 import { ChartTooltip } from './primitives';
 
 const AXIS = { fontSize: 11, fill: 'rgba(255,255,255,0.4)' };
@@ -37,27 +37,28 @@ function yearTicks(weeks: WeekPoint[]): number[] {
 const labelDate = (unix: number) =>
   new Date(unix * 1000).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 
-function MarkerLine({ marker }: { marker: number }) {
-  return (
+function markerLines(markers: MarkerPoint[]) {
+  return markers.map((m) => (
     <ReferenceLine
-      x={marker}
+      key={`${m.unix}-${m.label}`}
+      x={m.unix}
       stroke="var(--color-amber)"
       strokeDasharray="4 4"
       strokeWidth={1.5}
-      label={{ value: 'AI', position: 'top', fill: 'var(--color-amber)', fontSize: 11, fontWeight: 700 }}
+      label={{ value: m.label, position: 'top', fill: 'var(--color-amber)', fontSize: 11, fontWeight: 700 }}
     />
-  );
+  ));
 }
 
 /** Weekly commits with a rolling trend line, marker at AI adoption. */
 export function CommitsChart({
   weeks,
-  marker,
+  markers,
   name = 'Commits',
   gradientId = 'gCommits',
 }: {
   weeks: WeekPoint[];
-  marker: number;
+  markers: MarkerPoint[];
   name?: string;
   gradientId?: string;
 }) {
@@ -81,14 +82,14 @@ export function CommitsChart({
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
         <Area isAnimationActive={false} type="monotone" dataKey="commits" name={name} stroke="var(--color-accent)" strokeWidth={1} fill={`url(#${gradientId})`} />
         <Line isAnimationActive={false} type="monotone" dataKey="trend" name="8-wk avg" stroke="var(--color-accent-2)" strokeWidth={2.5} dot={false} />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </ComposedChart>
     </ResponsiveContainer>
   );
 }
 
 /** Lines added (up) vs deleted (down) — diverging area. */
-export function LinesChart({ weeks, marker, height = 300 }: { weeks: WeekPoint[]; marker: number; height?: number }) {
+export function LinesChart({ weeks, markers, height = 300 }: { weeks: WeekPoint[]; markers: MarkerPoint[]; height?: number }) {
   const data = useMemo(() => weeks.map((w) => ({ ...w, deletionsNeg: -w.deletions })), [weeks]);
   const ticks = useMemo(() => yearTicks(weeks), [weeks]);
   return (
@@ -111,14 +112,14 @@ export function LinesChart({ weeks, marker, height = 300 }: { weeks: WeekPoint[]
         <ReferenceLine y={0} stroke="rgba(255,255,255,0.2)" />
         <Area isAnimationActive={false} type="monotone" dataKey="additions" name="Added" stroke="var(--color-pos)" strokeWidth={1} fill="url(#gAdd)" />
         <Area isAnimationActive={false} type="monotone" dataKey="deletionsNeg" name="Deleted" stroke="var(--color-neg)" strokeWidth={1} fill="url(#gDel)" />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </AreaChart>
     </ResponsiveContainer>
   );
 }
 
 /** Average lines-of-code per commit over time (rolling). */
-export function CommitSizeChart({ ds, marker }: { ds: Dataset; marker: number }) {
+export function CommitSizeChart({ ds, markers }: { ds: Dataset; markers: MarkerPoint[] }) {
   const data = useMemo(() => {
     const active = ds.weeks.map((w) => ({ ...w }));
     const roll = rolling(active.filter(() => true), 'avgCommitSize', 8);
@@ -134,14 +135,14 @@ export function CommitSizeChart({ ds, marker }: { ds: Dataset; marker: number })
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
         <Bar isAnimationActive={false} dataKey="avgCommitSize" name="LOC/commit" fill="rgba(167,139,250,0.25)" radius={[2, 2, 0, 0]} />
         <Line isAnimationActive={false} type="monotone" dataKey="trend" name="8-wk avg" stroke="var(--color-accent-2)" strokeWidth={2.5} dot={false} />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </ComposedChart>
     </ResponsiveContainer>
   );
 }
 
 /** Cumulative net lines of code. */
-export function CumulativeChart({ ds, marker }: { ds: Dataset; marker: number }) {
+export function CumulativeChart({ ds, markers }: { ds: Dataset; markers: MarkerPoint[] }) {
   const data = useMemo(() => {
     let net = 0;
     let commits = 0;
@@ -166,7 +167,7 @@ export function CumulativeChart({ ds, marker }: { ds: Dataset; marker: number })
         <YAxis tick={AXIS} axisLine={false} tickLine={false} width={50} tickFormatter={fmt} />
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
         <Area isAnimationActive={false} type="monotone" dataKey="cumNet" name="Net LOC" stroke="var(--color-accent-2)" strokeWidth={2} fill="url(#gCum)" />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </AreaChart>
     </ResponsiveContainer>
   );
@@ -195,13 +196,13 @@ export function VsAiChart({
   userWeeks,
   ai,
   aiWeeks,
-  marker,
+  markers,
 }: {
   user: string;
   userWeeks: WeekPoint[];
   ai: string;
   aiWeeks: RepoWeek[];
-  marker: number;
+  markers: MarkerPoint[];
 }) {
   const data = useMemo(() => {
     const aiMap = new Map(aiWeeks.map((w) => [w.w, w.c]));
@@ -226,7 +227,7 @@ export function VsAiChart({
         <Tooltip content={<ChartTooltip fmtLabel={labelDate} />} />
         <Line isAnimationActive={false} type="monotone" dataKey="user" name={user} stroke="var(--color-accent)" strokeWidth={2} dot={false} />
         <Line isAnimationActive={false} type="monotone" dataKey="ai" name={ai} stroke={AI_COLOR} strokeWidth={2} dot={false} />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -235,7 +236,7 @@ export function VsAiChart({
 export const PR_COLORS = { opened: 'var(--color-accent)', merged: 'var(--color-pos)', reviewed: '#fbbf24' };
 
 /** PRs opened / merged / reviewed per week */
-export function PrChart({ weekly, marker }: { weekly: PrWeek[]; marker: number }) {
+export function PrChart({ weekly, markers }: { weekly: PrWeek[]; markers: MarkerPoint[] }) {
   const data = useMemo(() => {
     if (weekly.length === 0) return [];
     const map = new Map(weekly.map((w) => [w.w, w]));
@@ -259,7 +260,7 @@ export function PrChart({ weekly, marker }: { weekly: PrWeek[]; marker: number }
         <Line isAnimationActive={false} type="monotone" dataKey="opened" name="Opened" stroke={PR_COLORS.opened} strokeWidth={2} dot={false} />
         <Line isAnimationActive={false} type="monotone" dataKey="merged" name="Merged" stroke={PR_COLORS.merged} strokeWidth={2} dot={false} />
         <Line isAnimationActive={false} type="monotone" dataKey="reviewed" name="Reviewed" stroke={PR_COLORS.reviewed} strokeWidth={2} dot={false} />
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -320,11 +321,11 @@ export function languageMixSeries(repos: Dataset['repos'], startUnix: number, en
 export function LanguageMixChart({
   langs,
   data,
-  marker,
+  markers,
 }: {
   langs: string[];
   data: Record<string, number>[];
-  marker: number;
+  markers: MarkerPoint[];
 }) {
   const ticks = useMemo(
     () => yearTicks(data.map((d) => ({ week: d.week, date: new Date(d.week * 1000).toISOString().slice(0, 10) }) as WeekPoint)),
@@ -351,7 +352,7 @@ export function LanguageMixChart({
             fillOpacity={0.45}
           />
         ))}
-        <MarkerLine marker={marker} />
+        {markerLines(markers)}
       </AreaChart>
     </ResponsiveContainer>
   );

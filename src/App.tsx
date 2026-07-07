@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from './lib/types';
-import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, percentile, splitByEra, streakStats, sumWeekly, WEEK } from './lib/data';
+import { clipWeeks, deriveDataset, floorWeek, fmt, fmtFull, markerToUnix, percentile, ratio, splitByMarkers, streakStats, sumWeekly, WEEK, type EraStats, type MarkerPoint } from './lib/data';
 import {
   collect,
   exchangeOAuthCode,
@@ -55,6 +55,35 @@ const LS_TOKEN = 'gpp:token';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_MARKER = '2023-01-01';
+
+interface NamedMarker {
+  date: string;
+  label: string;
+}
+
+const DEFAULT_MARKERS: NamedMarker[] = [{ date: DEFAULT_MARKER, label: 'AI' }];
+
+// ?mk=2023-01-01:Copilot,2025-01-01:Claude%20Code — legacy ?marker= still honored
+function markersFromUrl(): NamedMarker[] {
+  const mk = new URLSearchParams(window.location.search).get('mk');
+  if (mk) {
+    const parsed = mk
+      .split(',')
+      .map((pair) => {
+        const [date, ...rest] = pair.split(':');
+        return { date, label: decodeURIComponent(rest.join(':')) || 'Marker' };
+      })
+      .filter((m) => ISO_DATE.test(m.date));
+    if (parsed.length) return parsed;
+  }
+  const legacy = urlDateParam('marker');
+  if (legacy) return [{ date: legacy, label: 'AI' }];
+  return DEFAULT_MARKERS;
+}
+
+function isDefaultMarkers(markers: NamedMarker[]): boolean {
+  return markers.length === 1 && markers[0].date === DEFAULT_MARKER && markers[0].label === 'AI';
+}
 
 type PresetSpec =
   | 'all'
@@ -136,7 +165,7 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>(() => (loadCachedDataset() ? 'ready' : 'setup'));
   const [progress, setProgress] = useState<CollectProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [markerDate, setMarkerDate] = useState(() => urlDateParam('marker') ?? DEFAULT_MARKER);
+  const [markers, setMarkers] = useState<NamedMarker[]>(() => markersFromUrl());
   const [oauthToken, setOauthToken] = useState<string | null>(null);
   const [oauthBusy, setOauthBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -248,8 +277,8 @@ export default function App() {
   return (
     <Dashboard
       ds={ds}
-      markerDate={markerDate}
-      setMarkerDate={setMarkerDate}
+      markers={markers}
+      setMarkers={setMarkers}
       fileRef={fileRef}
       onUpload={onUpload}
       onReconfigure={() => setPhase('setup')}
@@ -259,15 +288,15 @@ export default function App() {
 
 function Dashboard({
   ds,
-  markerDate,
-  setMarkerDate,
+  markers,
+  setMarkers,
   fileRef,
   onUpload,
   onReconfigure,
 }: {
   ds: Dataset;
-  markerDate: string;
-  setMarkerDate: (s: string) => void;
+  markers: NamedMarker[];
+  setMarkers: React.Dispatch<React.SetStateAction<NamedMarker[]>>;
   fileRef: React.RefObject<HTMLInputElement>;
   onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onReconfigure: () => void;
@@ -303,31 +332,46 @@ function Dashboard({
   const endUnix = markerToUnix(range.end);
   const view = useMemo(() => deriveDataset(ds, startUnix, endUnix), [ds, startUnix, endUnix]);
 
-  const marker = markerToUnix(markerDate);
+  const markerPoints = useMemo<MarkerPoint[]>(
+    () => markers.map((m) => ({ unix: markerToUnix(m.date), label: m.label })).sort((a, b) => a.unix - b.unix),
+    [markers],
+  );
+  const lastMarker = markerPoints[markerPoints.length - 1];
   const clip = useMemo(
     () => (trim ? clipWeeks(view.weeks) : { weeks: view.weeks, clipped: 0, threshold: 0 }),
     [view, trim],
   );
   const dsView = useMemo(() => ({ ...view, weeks: clip.weeks }), [view, clip]);
-  const era = useMemo(() => splitByEra(view, marker, clip.weeks), [view, marker, clip]);
-  const markerDateObj = new Date(marker * 1000);
-  const markerYear = markerDateObj.getUTCFullYear();
-  const markerWeek = Math.floor((marker - Date.UTC(markerYear, 0, 1) / 1000) / WEEK);
+  const eras = useMemo(() => splitByMarkers(clip.weeks, markerPoints), [clip, markerPoints]);
+  const heatMarkers = useMemo(
+    () =>
+      markerPoints.map((m) => {
+        const year = new Date(m.unix * 1000).getUTCFullYear();
+        return { year, week: Math.floor((m.unix - Date.UTC(year, 0, 1) / 1000) / WEEK) };
+      }),
+    [markerPoints],
+  );
   const isFiltered = range.start !== fullStart || range.end !== fullEnd;
+  // headline compares the two most recent eras that actually have data
+  const activeEras = eras.filter((e) => e.weeks > 0);
+  const headLast = activeEras[activeEras.length - 1];
+  const headPrev = activeEras[activeEras.length - 2];
 
-  // keep the view shareable: mirror range/marker/trim into the URL
+  // keep the view shareable: mirror range/markers/trim into the URL
   useEffect(() => {
     const p = new URLSearchParams();
     if (isFiltered) {
       p.set('from', range.start);
       p.set('to', range.end);
     }
-    if (markerDate !== DEFAULT_MARKER) p.set('marker', markerDate);
+    if (!isDefaultMarkers(markers)) {
+      p.set('mk', markers.map((m) => `${m.date}:${encodeURIComponent(m.label)}`).join(','));
+    }
     if (!trim) p.set('trim', '0');
     if (compare !== 'off') p.set('cmp', compare);
     const qs = p.toString();
     window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
-  }, [range.start, range.end, markerDate, trim, isFiltered, compare]);
+  }, [range.start, range.end, markers, trim, isFiltered, compare]);
 
   // period comparison: same number of week-buckets immediately before the
   // selected range, or the same calendar range shifted back one year
@@ -459,7 +503,9 @@ function Dashboard({
     () => (ds.authors?.length ? sumWeekly(ds.authors.map((a) => a.weekly), startUnix, endUnix) : []),
     [ds, startUnix, endUnix],
   );
-  const teamEra = useMemo(() => splitByEra(view, marker, teamWeeks), [view, marker, teamWeeks]);
+  const teamEras = useMemo(() => splitByMarkers(teamWeeks, markerPoints), [teamWeeks, markerPoints]);
+  const teamLast = teamEras[teamEras.length - 1];
+  const teamPrev = teamEras[teamEras.length - 2];
 
   // PR velocity (search-API data; absent in datasets collected before it existed)
   const prView = useMemo(() => {
@@ -468,8 +514,8 @@ function Dashboard({
     if (weekly.length === 0) return null;
     const merges = ds.prs.merges.filter((m) => m.mergedWeek >= startUnix && m.mergedWeek <= endUnix);
     const tot = (f: 'opened' | 'merged' | 'reviewed') => weekly.reduce((s, w) => s + w[f], 0);
-    const pre = merges.filter((m) => m.mergedWeek < marker).map((m) => m.hours);
-    const post = merges.filter((m) => m.mergedWeek >= marker).map((m) => m.hours);
+    const pre = merges.filter((m) => m.mergedWeek < lastMarker.unix).map((m) => m.hours);
+    const post = merges.filter((m) => m.mergedWeek >= lastMarker.unix).map((m) => m.hours);
     return {
       weekly,
       opened: tot('opened'),
@@ -478,7 +524,7 @@ function Dashboard({
       medPre: pre.length ? percentile(pre, 0.5) : null,
       medPost: post.length ? percentile(post, 0.5) : null,
     };
-  }, [ds, startUnix, endUnix, marker]);
+  }, [ds, startUnix, endUnix, lastMarker.unix]);
 
   const topLang = view.languages[0];
   const streaks = useMemo(() => streakStats(view.weeks), [view]);
@@ -595,13 +641,41 @@ function Dashboard({
             </select>
           </label>
           <label className="flex flex-col text-xs text-white/40">
-            AI marker
-            <input
-              type="date"
-              value={markerDate}
-              onChange={(e) => setMarkerDate(e.target.value)}
-              className="mt-1 rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-sm text-white outline-none focus:border-amber"
-            />
+            Markers
+            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+              {markers.map((m, i) => (
+                <span key={i} className="flex items-center gap-1.5 rounded-lg border border-amber/30 bg-amber/5 px-2 py-1">
+                  <input
+                    value={m.label}
+                    placeholder="label"
+                    onChange={(e) => setMarkers((ms) => ms.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+                    className="w-20 bg-transparent text-sm text-amber outline-none placeholder:text-amber/40"
+                  />
+                  <input
+                    type="date"
+                    value={m.date}
+                    onChange={(e) => e.target.value && setMarkers((ms) => ms.map((x, j) => (j === i ? { ...x, date: e.target.value } : x)))}
+                    className="bg-transparent text-sm text-white outline-none"
+                  />
+                  {markers.length > 1 && (
+                    <button
+                      onClick={() => setMarkers((ms) => ms.filter((_, j) => j !== i))}
+                      className="text-white/40 transition hover:text-neg"
+                      title={`Remove the ${m.label} marker`}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </span>
+              ))}
+              <button
+                onClick={() => setMarkers((ms) => [...ms, { date: '2025-01-01', label: `Marker ${ms.length + 1}` }])}
+                className="rounded-lg border border-line bg-panel-2 px-2.5 py-1.5 text-sm text-white/60 transition hover:border-amber hover:text-amber"
+                title="Add another adoption marker (e.g. Copilot, Claude Code)"
+              >
+                + marker
+              </button>
+            </span>
           </label>
           <label className="flex cursor-pointer flex-col text-xs text-white/40">
             Trim bulk commits
@@ -664,49 +738,48 @@ function Dashboard({
         </div>
       )}
 
-      {/* the headline: AI-era impact */}
+      {/* the headline: era-over-era impact */}
       <div className="card rise relative mb-6 overflow-hidden p-6 sm:p-8">
         <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-accent-2/20 blur-3xl" />
         <div className="pointer-events-none absolute -left-24 bottom-0 h-56 w-56 rounded-full bg-accent/10 blur-3xl" />
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="text-[11px] font-medium uppercase tracking-widest text-amber">
-              Since AI adoption ({markerDate})
+              {markers.map((m) => `${m.label} · ${m.date}`).join('  |  ')}
             </div>
-            {era.pre.weeks > 0 && era.post.weeks > 0 ? (
+            {headLast && headPrev ? (
               <>
                 <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="tnum text-5xl font-bold tracking-tight text-white sm:text-6xl">
-                    {multiple(era.delta.commitsPerWeek)}
+                    {multiple(ratio(headLast.commitsPerWeek, headPrev.commitsPerWeek))}
                   </span>
                   <span className="text-lg text-white/60">commits / week</span>
                 </div>
                 <p className="mt-2 max-w-md text-sm text-white/50">
-                  {era.post.commitsPerWeek.toFixed(1)} commits/week in the AI era vs{' '}
-                  {era.pre.commitsPerWeek.toFixed(1)} before — and {multiple(era.delta.churnPerWeek)} the lines
-                  of code per week.
+                  {headLast.commitsPerWeek.toFixed(1)} commits/week in the {headLast.label} era vs{' '}
+                  {headPrev.commitsPerWeek.toFixed(1)} in the {headPrev.label} era — and{' '}
+                  {multiple(ratio(headLast.churnPerWeek, headPrev.churnPerWeek))} the lines of code per week.
                 </p>
               </>
             ) : (
               <>
                 <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="tnum text-5xl font-bold tracking-tight text-white sm:text-6xl">
-                    {(era.pre.weeks > 0 ? era.pre.commitsPerWeek : era.post.commitsPerWeek).toFixed(1)}
+                    {(headLast?.commitsPerWeek ?? 0).toFixed(1)}
                   </span>
                   <span className="text-lg text-white/60">commits / week</span>
                 </div>
                 <p className="mt-2 max-w-md text-sm text-white/50">
-                  The {markerDate} marker is outside the selected date range, so there's no before/after to
-                  compare. Widen the range to span the marker to see the AI-era multiplier.
+                  Only one era has data in the selected date range, so there's nothing to compare. Widen the
+                  range to span a marker, or move a marker into the range.
                 </p>
               </>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-            <MiniDelta label="Commits / wk" pre={era.pre.commitsPerWeek} post={era.post.commitsPerWeek} ratio={era.delta.commitsPerWeek} digits={1} />
-            <MiniDelta label="LOC / wk" pre={era.pre.churnPerWeek} post={era.post.churnPerWeek} ratio={era.delta.churnPerWeek} />
-            <MiniDelta label="Active wks" pre={era.pre.activeRate * 100} post={era.post.activeRate * 100} suffix="%" digits={0} ratio={era.post.activeRate / (era.pre.activeRate || 1)} />
-            <MiniDelta label="LOC / commit" pre={era.pre.avgCommitSize} post={era.post.avgCommitSize} digits={0} ratio={era.post.avgCommitSize / (era.pre.avgCommitSize || 1)} />
+          <div className={`grid grid-cols-2 gap-3 ${eras.length === 3 ? 'sm:grid-cols-3' : eras.length >= 4 ? 'sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4' : ''}`}>
+            {eras.map((e, i) => (
+              <EraCard key={`${e.label}-${i}`} era={e} prev={eras.slice(0, i).reverse().find((p) => p.weeks > 0)} />
+            ))}
           </div>
         </div>
       </div>
@@ -727,8 +800,8 @@ function Dashboard({
 
       {/* commits over time */}
       <div className="mb-6">
-        <Section title="Commits per week" subtitle="Weekly commit volume with an 8-week rolling trend. Dashed line marks AI adoption.">
-          <CommitsChart weeks={view.weeks} marker={marker} />
+        <Section title="Commits per week" subtitle="Weekly commit volume with an 8-week rolling trend. Dashed lines mark the adoption markers.">
+          <CommitsChart weeks={view.weeks} markers={markerPoints} />
         </Section>
       </div>
 
@@ -762,17 +835,17 @@ function Dashboard({
               </div>
             }
           >
-            <VsAiChart user={ds.meta.user} userWeeks={view.weeks} ai={aiAuthor.login} aiWeeks={aiWeeks} marker={marker} />
+            <VsAiChart user={ds.meta.user} userWeeks={view.weeks} ai={aiAuthor.login} aiWeeks={aiWeeks} markers={markerPoints} />
           </Section>
         </div>
       )}
 
       <div className="mb-6 grid gap-6 lg:grid-cols-2">
         <Section title="Lines added vs deleted" subtitle="Code written (up) and removed (down) each week.">
-          <LinesChart weeks={dsView.weeks} marker={marker} />
+          <LinesChart weeks={dsView.weeks} markers={markerPoints} />
         </Section>
         <Section title="Cumulative net lines" subtitle="Running total of net lines of code committed.">
-          <CumulativeChart ds={dsView} marker={marker} />
+          <CumulativeChart ds={dsView} markers={markerPoints} />
         </Section>
       </div>
 
@@ -781,7 +854,7 @@ function Dashboard({
           title="Commit size over time"
           subtitle="Average lines of code per commit. Smaller, steadier commits often signal a tighter AI-assisted loop."
         >
-          <CommitSizeChart ds={dsView} marker={marker} />
+          <CommitSizeChart ds={dsView} markers={markerPoints} />
         </Section>
       </div>
 
@@ -801,7 +874,7 @@ function Dashboard({
               />
             }
           >
-            <PrChart weekly={prView.weekly} marker={marker} />
+            <PrChart weekly={prView.weekly} markers={markerPoints} />
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-xl border border-line bg-panel-2/60 p-3">
                 <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">PRs opened</div>
@@ -822,7 +895,9 @@ function Dashboard({
                 <div className="text-[10px] font-medium uppercase tracking-wider text-white/40">Median time to merge</div>
                 <div className="tnum mt-1 text-xl font-bold text-white">
                   {prView.medPost !== null ? fmtDur(prView.medPost) : prView.medPre !== null ? fmtDur(prView.medPre) : '—'}
-                  {prView.medPost !== null && <span className="ml-1 text-xs font-normal text-white/40">AI era</span>}
+                  {prView.medPost !== null && (
+                    <span className="ml-1 text-xs font-normal text-white/40">since {lastMarker.label}</span>
+                  )}
                 </div>
                 {prView.medPre !== null && prView.medPost !== null && (
                   <div className="mt-1 flex items-center gap-1.5">
@@ -840,8 +915,8 @@ function Dashboard({
 
       {/* heatmap */}
       <div className="mb-6">
-        <Section title="Activity heatmap" subtitle="Commits per week, by calendar year. Amber ring marks the AI adoption week.">
-          <Heatmap weeks={view.weeks} markerYear={markerYear} markerWeek={markerWeek} />
+        <Section title="Activity heatmap" subtitle="Commits per week, by calendar year. Amber rings mark the adoption-marker weeks.">
+          <Heatmap weeks={view.weeks} markers={heatMarkers} />
         </Section>
       </div>
 
@@ -868,9 +943,9 @@ function Dashboard({
                   </button>
                 </div>
                 <div className="text-[11px] font-medium uppercase tracking-wider text-white/35">Commits per week</div>
-                <CommitsChart weeks={drill.weeks} marker={marker} gradientId="gDrill" />
+                <CommitsChart weeks={drill.weeks} markers={markerPoints} gradientId="gDrill" />
                 <div className="mt-2 text-[11px] font-medium uppercase tracking-wider text-white/35">Lines added vs deleted</div>
-                <LinesChart weeks={drill.weeks} marker={marker} height={200} />
+                <LinesChart weeks={drill.weeks} markers={markerPoints} height={200} />
               </div>
             )}
           </Section>
@@ -890,7 +965,7 @@ function Dashboard({
             subtitle="Weekly lines added, stacked by each repo's primary language."
             right={<SeriesLegend items={langMix.langs.map((l, i) => ({ label: l, color: langMixColor(l, i) }))} />}
           >
-            <LanguageMixChart langs={langMix.langs} data={langMix.data} marker={marker} />
+            <LanguageMixChart langs={langMix.langs} data={langMix.data} markers={markerPoints} />
           </Section>
         </div>
       )}
@@ -900,17 +975,17 @@ function Dashboard({
         <div className="mb-6">
           <Section
             title="Team velocity"
-            subtitle={`All ${ds.authors.length} contributors' commits per week across the scanned repos, summed. Dashed line marks AI adoption.`}
+            subtitle={`All ${ds.authors.length} contributors' commits per week across the scanned repos, summed. Dashed lines mark the adoption markers.`}
             right={
-              teamEra.pre.weeks > 0 && teamEra.post.weeks > 0 ? (
-                <Pill tone={teamEra.delta.commitsPerWeek >= 1 ? 'up' : 'down'}>
-                  {teamEra.delta.commitsPerWeek >= 1 ? '▲' : '▼'} {multiple(teamEra.delta.commitsPerWeek)} commits/wk
-                  since AI
+              teamLast && teamPrev && teamLast.weeks > 0 && teamPrev.weeks > 0 ? (
+                <Pill tone={ratio(teamLast.commitsPerWeek, teamPrev.commitsPerWeek) >= 1 ? 'up' : 'down'}>
+                  {ratio(teamLast.commitsPerWeek, teamPrev.commitsPerWeek) >= 1 ? '▲' : '▼'}{' '}
+                  {multiple(ratio(teamLast.commitsPerWeek, teamPrev.commitsPerWeek))} commits/wk since {teamLast.label}
                 </Pill>
               ) : undefined
             }
           >
-            <CommitsChart weeks={teamWeeks} marker={marker} name="Team commits" gradientId="gTeam" />
+            <CommitsChart weeks={teamWeeks} markers={markerPoints} name="Team commits" gradientId="gTeam" />
           </Section>
         </div>
       )}
@@ -977,6 +1052,37 @@ function Dashboard({
         </span>
         <span>Git Productivity Pulse · data via GitHub /stats/contributors</span>
       </footer>
+    </div>
+  );
+}
+
+function EraCard({ era, prev }: { era: EraStats; prev?: EraStats }) {
+  const r = prev && prev.weeks > 0 && era.weeks > 0 ? ratio(era.commitsPerWeek, prev.commitsPerWeek) : null;
+  return (
+    <div className="rounded-xl border border-line bg-panel-2/60 p-3">
+      <div className="truncate text-[10px] font-medium uppercase tracking-wider text-amber/80" title={era.label}>
+        {era.label}
+      </div>
+      {era.weeks > 0 ? (
+        <>
+          <div className="tnum mt-1 text-xl font-bold text-white">
+            {era.commitsPerWeek.toFixed(1)}
+            <span className="ml-1 text-xs font-normal text-white/40">commits/wk</span>
+          </div>
+          <div className="mt-1 text-[11px] text-white/40">
+            {fmt(era.churnPerWeek)} LOC/wk · {Math.round(era.activeRate * 100)}% active · {era.weeks} wks
+          </div>
+          {r !== null && (
+            <div className="mt-1.5">
+              <Pill tone={r >= 1 ? 'up' : 'down'}>
+                {r >= 1 ? '▲' : '▼'} {multiple(r)} vs {prev!.label}
+              </Pill>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="mt-1 text-sm text-white/35">no weeks in range</div>
+      )}
     </div>
   );
 }

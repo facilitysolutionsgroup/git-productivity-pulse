@@ -2,7 +2,7 @@
 
 A reusable dashboard that visualizes **any GitHub author's weekly output** — commits, lines added/removed, commit size, churn — across all repos in one or more orgs. Built to answer one question: **did AI change how much I ship, and when?**
 
-The timeline is split at an adjustable "AI adoption" marker so the before/after is obvious at a glance.
+The timeline is split by one or more labeled adoption markers (e.g. "Copilot" 2023-01-01, "Claude Code" 2025-01-01) so the era-over-era change is obvious at a glance.
 
 **▶ Live: <https://ry4nolson.github.io/git-productivity-pulse/>** — bring a GitHub token (or wire up OAuth) and your data never leaves your browser.
 
@@ -61,13 +61,17 @@ node scripts/collect.mjs --user YOUR_GH_LOGIN --orgs org1,org2 --since 2021-01-0
 
 ## What the charts show
 
-- **AI-era impact** — headline multipliers comparing commits/week, LOC/week, active-week rate, and commit size before vs after the marker.
+- **Era impact** — a per-era card (commits/week, LOC/week, active rate) for every span between adoption markers, with a headline multiplier comparing the two most recent eras. Markers are editable and shareable via `?mk=date:label,…`.
 - **Commits per week** with an 8-week rolling trend.
+- **You vs your AI author** — your weekly commits overlaid with a `claude` (or `*[bot]`) contributor's from the same repos.
 - **Lines added vs deleted** (diverging) and **cumulative net LOC**.
 - **Commit size over time** — average LOC per commit; a tighter AI loop often shows smaller, steadier commits.
+- **PR velocity** — PRs opened/merged/reviewed per week plus median time-to-merge before/after the latest marker (search API; a handful of extra requests).
 - **Activity heatmap** — commits per week by calendar year.
-- **Top repositories** and **languages**.
-- **Leaderboard** — every contributor across the scanned repos (same API responses, zero extra calls), ranked with a monthly-commits comparison chart for the top 6. Forked repos are excluded from the leaderboard so upstream contributors don't pollute it; bots (`*[bot]`) are hidden.
+- **Streaks & records** — longest/current active-week streak and best week/month.
+- **Top repositories** (click a bar for that repo's weekly drill-down), **languages**, and a **language mix over time** stacked area.
+- **Team velocity** — every contributor's weekly output summed, so the org-level inflection is visible.
+- **Leaderboard** — every contributor across the scanned repos (same API responses, zero extra calls), ranked with a monthly-commits comparison chart for the top 6 or any hand-picked set. Forked repos are excluded from the leaderboard so upstream contributors don't pollute it; bots (`*[bot]`) are hidden.
 
 ## Notes & caveats
 
