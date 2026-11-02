@@ -416,6 +416,10 @@ function Dashboard({
     );
   }
 
+  function exportJson() {
+    downloadBlob(new Blob([JSON.stringify(ds)], { type: 'application/json' }), `${ds.meta.user}-pulse.json`);
+  }
+
   async function exportPng() {
     if (!rootRef.current || exporting) return;
     setExporting(true);
@@ -569,6 +573,13 @@ function Dashboard({
             className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-sm text-white/70 transition hover:border-accent hover:text-white disabled:opacity-50"
           >
             {exporting ? 'Rendering…' : '↓ PNG'}
+          </button>
+          <button
+            onClick={exportJson}
+            title="Download the full dataset as JSON (reload it later with Load JSON)"
+            className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-sm text-white/70 transition hover:border-accent hover:text-white"
+          >
+            ↓ JSON
           </button>
           <button
             onClick={() => fileRef.current?.click()}
@@ -1038,8 +1049,9 @@ function Dashboard({
 
       {ds.meta.skipped && ds.meta.skipped.length > 0 && (
         <div className="card mb-6 border-amber/30 bg-amber/5 p-3 text-xs text-amber/90">
-          ⏳ {ds.meta.skipped.length} repo{ds.meta.skipped.length > 1 ? 's were' : ' was'} skipped — GitHub was
-          still computing their stats (usual for repos pushed in the last minute):{' '}
+          ⚠ Every total on this page undercounts: {ds.meta.skipped.length} repo
+          {ds.meta.skipped.length > 1 ? 's were' : ' was'} skipped because GitHub never returned their stats —
+          still computing (usual for repos pushed in the last minute) or rate-limited:{' '}
           <span className="text-amber/70">{ds.meta.skipped.join(', ')}</span>. Run a new analysis in a minute to
           include {ds.meta.skipped.length > 1 ? 'them' : 'it'}.
         </div>
@@ -1541,6 +1553,10 @@ function SetupForm({
             <label className="text-xs font-medium uppercase tracking-wider text-white/45">
               Since
               <input type="date" className={inputCls} value={since} onChange={(e) => setSince(e.target.value)} />
+              <p className="mt-1 font-sans text-[11px] normal-case tracking-normal text-white/30">
+                GitHub reports per-author stats by week, so collection starts on the Sunday of whichever week
+                this date falls in.
+              </p>
             </label>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-white/45">

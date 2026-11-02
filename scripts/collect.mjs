@@ -20,7 +20,7 @@
  *   --user   GitHub login to measure (required)
  *   --orgs   comma-separated orgs to scan
  *   --users  comma-separated user accounts to scan their repos too (optional)
- *   --since  ISO date; weeks before this are dropped (default: all)
+ *   --since  ISO date; collection starts on the Sunday of that week (default: all)
  *   --out    output path (default: public/data/contributions.json)
  *   --concurrency  parallel repo fetches (default: 6)
  */
@@ -45,7 +45,10 @@ const args = parseArgs(process.argv.slice(2));
 const USER = args.user;
 const ORGS = (args.orgs ? String(args.orgs).split(',') : []).map((s) => s.trim()).filter(Boolean);
 const USERS = (args.users ? String(args.users).split(',') : []).map((s) => s.trim()).filter(Boolean);
-const SINCE = args.since ? Date.parse(args.since) / 1000 : 0;
+// GitHub's weekly buckets are keyed by their Sunday (1970-01-04 was a Sunday),
+// so floor --since onto its bucket instead of dropping the week it falls inside
+const floorWeek = (u) => u - ((((u - 259200) % 604800) + 604800) % 604800);
+const SINCE = args.since ? floorWeek(Math.floor(Date.parse(args.since) / 1000)) : 0;
 const OUT = args.out || 'public/data/contributions.json';
 const CONCURRENCY = Number(args.concurrency || 6);
 

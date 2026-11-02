@@ -40,6 +40,15 @@ export class GitHubError extends Error {
   }
 }
 
+/**
+ * GitHub reports per-author stats in Sunday-anchored weekly buckets, so a
+ * `since` of 2026-07-01 has to mean the 2026-06-28 bucket — comparing the raw
+ * date against bucket keys throws away the whole week it falls inside.
+ */
+function sinceWeek(since?: string): number {
+  return since ? floorWeek(Math.floor(Date.parse(since) / 1000)) : 0;
+}
+
 function authHeaders(token: string): HeadersInit {
   return {
     Authorization: `Bearer ${token}`,
@@ -116,11 +125,16 @@ async function paginate(
   return out;
 }
 
+// statuses that genuinely mean "this repo has no contributor stats":
+// 204 empty, 404 gone/renamed, 409 empty repo, 451 DMCA
+const NO_STATS_STATUS = new Set([204, 404, 409, 451]);
+
 /**
  * /stats/contributors returns 202 while GitHub computes the stats (the first
  * request kicks off that computation server-side). Returns the array when
- * ready, [] for empty/no-access, or null if still computing after maxTries —
- * letting the caller defer and come back once GitHub has finished.
+ * ready, [] when the repo genuinely has none, or null when we never got an
+ * answer (still computing, rate-limited, 5xx) — letting the caller defer and
+ * come back rather than booking the repo as zero contributions.
  */
 async function statsContributors(
   fullName: string,
@@ -136,12 +150,17 @@ async function statsContributors(
       await sleep(Math.min(4000, 1000 + attempt * 800), signal);
       continue;
     }
-    if (res.status === 204) return []; // empty repo
-    if (!res.ok) return []; // 403/404/409 (no access / DMCA / empty) — skip
+    if (NO_STATS_STATUS.has(res.status)) return [];
+    // rate limiting ghFetch couldn't absorb, or a 5xx — transient. Falling
+    // through to [] here is what silently shrinks totals between runs.
+    if (!res.ok) {
+      await sleep(Math.min(4000, 1000 + attempt * 800), signal);
+      continue;
+    }
     const data = await res.json();
     return Array.isArray(data) ? data : [];
   }
-  return null; // still computing after maxTries — defer
+  return null; // no answer after maxTries — defer, and report if it never lands
 }
 
 interface RepoRef {
@@ -264,7 +283,10 @@ async function collectPrs(
 ): Promise<PrStats | undefined> {
   const scopes = [...cfg.orgs.map((o) => `org:${o}`), ...cfg.users.map((u) => `user:${u}`)];
   if (scopes.length === 0) return undefined;
-  const startISO = cfg.since || '2008-01-01';
+  // match the commit scan's week-floored start, so the first bucket doesn't
+  // carry a full week of commits against a partial week of PRs
+  const start = sinceWeek(cfg.since);
+  const startISO = start ? new Date(start * 1000).toISOString().slice(0, 10) : '2008-01-01';
   const endISO = new Date().toISOString().slice(0, 10);
   const user = cfg.user;
 
@@ -421,7 +443,7 @@ export async function collect(
   signal?: AbortSignal,
 ): Promise<Dataset> {
   const t0 = Date.now();
-  const sinceUnix = cfg.since ? Math.floor(Date.parse(cfg.since) / 1000) : 0;
+  const sinceUnix = sinceWeek(cfg.since);
   const concurrency = Math.max(1, Math.min(cfg.concurrency ?? 8, 12));
 
   let found = 0;
