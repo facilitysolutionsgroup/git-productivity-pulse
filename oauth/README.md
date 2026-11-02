@@ -10,8 +10,8 @@ Lets users authorize with one click instead of creating/pasting a personal acces
 | Field | Value |
 |-------|-------|
 | Application name | Git Productivity Pulse |
-| Homepage URL | `https://ry4nolson.github.io/git-productivity-pulse/` |
-| **Authorization callback URL** | `https://ry4nolson.github.io/git-productivity-pulse/` |
+| Homepage URL | `https://facilitysolutionsgroup.github.io/git-productivity-pulse/` |
+| **Authorization callback URL** | `https://facilitysolutionsgroup.github.io/git-productivity-pulse/` |
 
 Click **Generate a new client secret**. Copy the **Client ID** and **Client Secret**.
 
@@ -24,7 +24,7 @@ npx wrangler deploy                       # prints the Worker URL
 npx wrangler secret put GITHUB_CLIENT_ID      # paste Client ID
 npx wrangler secret put GITHUB_CLIENT_SECRET  # paste Client Secret
 ```
-`ALLOWED_ORIGIN` is already set to `https://ry4nolson.github.io` in `wrangler.toml`. Note the deployed URL, e.g. `https://gpp-oauth.<subdomain>.workers.dev`.
+`ALLOWED_ORIGIN` is already set to `https://facilitysolutionsgroup.github.io` in `wrangler.toml`. Note the deployed URL, e.g. `https://gpp-oauth.<subdomain>.workers.dev`.
 
 ### 3. Turn it on for the deployed app
 Set two **repo Variables** (not secrets — both are public): repo → Settings → Secrets and variables → **Actions** → **Variables** → New variable:

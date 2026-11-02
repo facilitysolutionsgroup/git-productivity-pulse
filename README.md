@@ -4,7 +4,7 @@ A reusable dashboard that visualizes **any GitHub author's weekly output** — c
 
 The timeline is split by one or more labeled adoption markers (e.g. "Copilot" 2023-01-01, "Claude Code" 2025-01-01) so the era-over-era change is obvious at a glance.
 
-**▶ Live: <https://ry4nolson.github.io/git-productivity-pulse/>** — bring a GitHub token (or wire up OAuth) and your data never leaves your browser.
+**▶ Live: <https://facilitysolutionsgroup.github.io/git-productivity-pulse/>** — bring a GitHub token (or wire up OAuth) and your data never leaves your browser.
 
 ![stack](https://img.shields.io/badge/Vite-React-blue) ![charts](https://img.shields.io/badge/Recharts-purple)
 
